@@ -19,4 +19,6 @@
 
 Everything runs in your browser; your project autosaves on your device.
 
+**animationEZ** (draw a puppet that talks, turns and walks) has its own page: https://njb3300-art.github.io/HEEMB4by/animationez/ — or tap the animationEZ button in the top bar.
+
 Made by [@nyheimb](https://instagram.com/nyheimb).

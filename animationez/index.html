@@ -1,0 +1,877 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>animationEZ</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday, playful hobby tool
+   IDEA a puppet theatre studio: sketch paper, a lit stage, a record button and a shelf of takes
+   PICTURE the live puppet on its stage (your own drawn backdrop), turning, looking, mouthing your words
+   COLOUR paper white, ink near-black, stage cobalt #2337ff, hot pink #ff3d7f accent, sun yellow #ffd23f
+   TYPE Baloo 2 800 + Nunito
+   LAYOUT laptop: stage, recorder, takes, turnaround left; sketchbook right. phone: stage first, sketchbook after */
+:root{color-scheme:light dark;--bg:light-dark(#fff8e6,#14122a);--ink:light-dark(#17142b,#f4f1ff);--panel:light-dark(#ffffff,#201d3d);--line:light-dark(#e4dcc6,#38345e);--stage:#2337ff;--pink:#ff3d7f;--sun:#ffd23f;--soft:light-dark(#5b5670,#b9b4d6)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Nunito,system-ui,sans-serif;overflow-x:clip;margin:0}
+.wrap{padding-block:18px 24px;padding-left:max(3vw,16px,env(safe-area-inset-left,0px));padding-right:max(3vw,16px,env(safe-area-inset-right,0px));max-width:1440px;margin:0 auto}
+header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 20px;margin-bottom:14px}
+h1{font:800 clamp(32px,4vw,46px)/1.05 "Baloo 2",system-ui,sans-serif;letter-spacing:-.02em;margin:0}
+header p{margin:0;color:var(--soft);max-width:62ch}
+main{display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
+.hero{min-height:100svh;display:flex;flex-direction:column;justify-content:center;padding-block:8px 14px}
+.stagecol{width:min(100%,max(320px,calc((100svh - 250px)*16/9)));margin:0 auto;display:flex;flex-direction:column;gap:10px}
+.topbar h1{font-size:clamp(26px,3vw,38px)}
+.morehint{text-align:center;color:var(--soft);font-size:14px;margin:0}
+.below{display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
+@media(max-width:640px){.stagebox{aspect-ratio:3/4!important}.stagecol{width:100%!important}}
+@media(min-width:980px){.below{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.card{background:var(--panel);border:1.5px solid var(--line);border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:12px}
+h2{font:800 22px/1.1 "Baloo 2",system-ui,sans-serif;margin:0}
+h3{font:800 17px/1.2 "Baloo 2",system-ui,sans-serif;margin:4px 0 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.between{justify-content:space-between}
+.seg{display:inline-flex;flex-wrap:wrap;background:var(--bg);border-radius:22px;padding:3px;border:1.5px solid var(--line)}
+.seg button{border:0;background:none;border-radius:999px;padding:8px 13px;min-height:40px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--panel)}
+button{font:700 15px Nunito,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:9px 14px;min-height:44px;cursor:pointer}
+button:hover{border-color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,.stagebox:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+button.on{background:var(--pink);border-color:var(--pink);color:#fff}
+button.big{background:var(--sun);border-color:var(--sun);color:#17142b}
+button.rec{background:#e5143c;border-color:#e5143c;color:#fff}
+.sw{width:32px;height:32px;min-height:32px;padding:0;border-radius:50%;border:3px solid var(--panel);box-shadow:0 0 0 1.5px var(--line)}
+.sw[aria-pressed=true]{box-shadow:0 0 0 3px var(--ink)}
+label{display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:14px}
+input[type=range]{accent-color:var(--pink);width:110px}
+input[type=color]{width:36px;height:36px;border:0;padding:0;background:none}
+.paper{position:relative;aspect-ratio:1;width:100%;max-width:520px;margin:0 auto;border-radius:14px;background:#fffdf7;background-image:linear-gradient(#e9eefc 1px,transparent 1px),linear-gradient(90deg,#e9eefc 1px,transparent 1px);background-size:25px 25px;border:1.5px solid var(--line);touch-action:none;overflow:hidden}
+.paper.blank{background-image:none;background-color:#fff}
+.hline{position:absolute;left:0;right:0;top:50%;border-top:1.5px dashed #2337ff55;pointer-events:none}
+.mline{position:absolute;top:0;bottom:0;left:50%;margin-left:-1.5px;border-left:3px dashed #ff3d7f;pointer-events:none;z-index:2}
+.paper.wide{aspect-ratio:16/9;max-width:none}
+.paper canvas,.stagebox canvas{position:absolute;inset:0;width:100%;height:100%}
+.guide{position:absolute;left:0;right:0;top:50%;border-top:1.5px dashed #ff3d7f66;pointer-events:none}
+.hint{font-size:14px;color:var(--soft);margin:0}
+.stagebox{position:relative;width:100%;aspect-ratio:16/9;box-shadow:0 0 0 1.5px var(--line);border-radius:16px;background:var(--stage);overflow:hidden;touch-action:none;cursor:grab}
+.vis{position:absolute;top:10px;right:10px;background:#fff;color:#17142b;border-radius:999px;padding:2px 12px;font-weight:800;font-size:14px}
+.recdot{position:absolute;top:10px;left:10px;background:#e5143c;color:#fff;border-radius:999px;padding:2px 12px;font-weight:800;font-size:14px}
+.say{display:flex;gap:8px;flex-wrap:wrap}
+.say input{flex:1 1 200px;font:16px Nunito,system-ui,sans-serif;padding:10px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);min-height:44px}
+.note{font-size:13px;color:var(--soft);margin:0}
+.takes{display:flex;flex-direction:column;gap:6px}
+.take{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:6px 8px;border:1.5px solid var(--line);border-radius:12px}
+.take b{flex:1 1 140px}
+.take span{font-variant-numeric:tabular-nums;color:var(--soft);font-size:14px;white-space:nowrap}
+.take button{min-height:38px;padding:6px 10px;font-size:14px}
+.empty{border:1.5px dashed var(--line);border-radius:12px;padding:12px;color:var(--soft);font-size:14px;margin:0}
+.turn{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:4px}
+.turn button{flex:0 0 auto;scroll-snap-align:start;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px;border-radius:12px;background:#fffdf7;color:#17142b;font-size:13px}
+.turn button.drawn{border-color:#17142b}
+.turn canvas{width:60px;height:120px}
+.paper.tall{aspect-ratio:1/2;max-width:300px}
+.turnbar{display:flex;flex-direction:column;gap:2px}
+#turnS{width:100%;height:32px}
+.sub{background:var(--bg);border-radius:12px;padding:8px}
+.more summary{cursor:pointer;font:800 16px Nunito,system-ui,sans-serif;padding:8px 2px;list-style:none}
+.more summary::before{content:'▸ '}.more[open] summary::before{content:'▾ '}
+.more[open]{display:flex;flex-direction:column;gap:12px}
+.parts button{font-size:16px}
+[hidden]{display:none!important}
+.sub input[type=text],#txtin{flex:1 1 180px;font:16px Nunito,system-ui,sans-serif;padding:8px 10px;border-radius:10px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);min-height:40px}
+select{font:700 15px Nunito,system-ui,sans-serif;padding:8px;border-radius:10px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);min-height:40px}
+#turnV{font-weight:800;font-variant-numeric:tabular-nums}
+.ticks{display:flex;justify-content:space-between;font-size:13px;color:var(--soft)}
+</style>
+
+<div class="wrap">
+<section class="hero" aria-label="Animation">
+  <div class="stagecol">
+    <div class="row between topbar">
+      <h1>animationEZ</h1><a href="../" style="font-weight:700;font-size:14px;color:inherit;opacity:.75;margin-left:10px" title="Back to Heemb4by">← Heemb4by</a>
+      <div class="row"><button id="spin">Spin ↻</button><button class="rec" id="recB">● Record</button></div>
+    </div>
+    <div class="stagebox" id="stage" tabindex="0" aria-label="Animation stage. Drag the puppet to walk it, drag a hand or foot to pose it, drag the head to tilt or nod it, drag the neck to lean the body, or use arrow keys."><canvas id="sc"></canvas><div class="vis" id="vis" hidden>rest</div><div class="recdot" id="recdot" hidden>● REC 0:00</div></div>
+    <div class="turnbar"><div class="row between"><label for="turnS">Turn</label><span id="turnV">0° · Front</span></div>
+      <input type="range" id="turnS" min="-180" max="180" step="1" value="0" list="turnTicks">
+      <div class="ticks"><span>Back</span><span>Left</span><span>Front</span><span>Right</span><span>Back</span></div></div>
+    <div class="row">
+      <button class="big" id="mic" hidden>🎙 Talk with my voice</button>
+      <button id="hold">Hold to babble (Space)</button>
+      <form class="say" id="sayf" hidden><input id="sayt" placeholder="Type a line for the puppet to say" maxlength="300"><button class="on">Say it</button></form>
+    </div>
+    <p class="morehint">Scroll down to make your character ↓</p>
+  </div>
+</section>
+<main>
+  <section class="card" aria-label="Make your character">
+    <h2>Make your character</h2>
+    <div class="seg parts" role="group" aria-label="Part">
+      <button id="v_front" aria-pressed="true">Head</button><button id="v_face" aria-pressed="false">Face</button><button id="v_eye" aria-pressed="false">Eyes</button><button id="v_nose" aria-pressed="false">Nose</button><button id="v_mouth" aria-pressed="false">Mouth</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Hair top</button><button id="v_torso" aria-pressed="false">Body</button><button id="v_arm" aria-pressed="false">Arms</button><button id="v_hand" aria-pressed="false">Hands</button><button id="v_leg" aria-pressed="false">Legs</button><button id="v_footS" aria-pressed="false">Shoes</button><button id="v_bg" aria-pressed="false">Backdrop</button>
+      <button id="v_q" hidden></button><button id="v_side" hidden></button><button id="v_qb" hidden></button><button id="v_back" hidden></button><button id="v_top" hidden></button><button id="v_handS" hidden></button>
+    </div>
+    <p class="hint" id="hint"></p>
+    <div class="row"><div class="seg" role="group" aria-label="Tool" id="tools"></div><button id="undo">Undo</button><button id="mirB" aria-pressed="true">Mirror: on</button></div>
+    <div class="row"><button id="reset" class="big">Sample this part</button><button id="sampleAll" class="big">Sample character</button></div>
+    <div class="row" id="pal"></div>
+    <div class="row"><label>Brush size <input type="range" id="size" min="2" max="120" value="8"></label></div>
+    <div class="row sub" id="txtrow" hidden><input id="txtin" placeholder="Type text, then tap the paper" maxlength="80"><select id="txtf" aria-label="Font"><option value="'Baloo 2'">Bubbly</option><option value="Nunito">Clean</option><option value="Georgia,serif">Serif</option><option value="'Comic Sans MS',cursive">Comic</option></select></div>
+    <div class="row sub" id="sprow" hidden><div class="seg" id="spm"><button data-m="warp" aria-pressed="true">Warp</button><button data-m="shrink" aria-pressed="false">Shrink</button><button data-m="swirl" aria-pressed="false">Swirl</button></div></div>
+    <div class="row sub" id="selrow" hidden><label>Scale <input type="range" id="fS" min="0.2" max="3" step="0.02" value="1"></label><label>Rotate <input type="range" id="fR" min="-180" max="180" value="0"></label><button id="fFlip">Flip</button><button id="fDel">Delete</button><button id="fDone" class="on">Done</button></div>
+    <div class="paper blank" id="paper"><canvas id="pc"></canvas><div class="mline" id="mline"></div><div class="hline" id="hline"></div><div class="guide" id="guide"></div></div>
+    <canvas id="vstrip" hidden style="width:100%;height:84px;color:var(--ink)" aria-label="Your mouth in each shape"></canvas>
+    <details class="more"><summary>More tools &amp; options</summary>
+      <div class="row"><div class="seg" role="group" aria-label="More tools" id="tools2"></div></div>
+      <div class="row"><button id="b_adj" aria-pressed="false">FX filters</button><button id="b_pan" aria-pressed="false">Panels</button><button id="b_can" aria-pressed="false">Canvas</button><button id="imp">Import picture…</button><input type="file" id="file" accept="image/*" hidden><button id="gridB" aria-pressed="false">Grid: off</button></div>
+      <div class="row sub" id="adjrow" hidden><label>Hue <input type="range" id="aH" min="-180" max="180" value="0"></label><label>Saturation <input type="range" id="aS" min="0" max="250" value="100"></label><label>Brightness <input type="range" id="aB" min="20" max="200" value="100"></label><label>Contrast <input type="range" id="aC" min="20" max="250" value="100"></label><label>Blur <input type="range" id="aBl" min="0" max="12" step="0.5" value="0"></label><label><input type="checkbox" id="aI"> Invert</label><button id="aApply" class="on">Apply</button><button id="aReset">Reset</button></div>
+      <div class="row sub" id="panrow" hidden><button data-p="2h">2 side by side</button><button data-p="2v">2 stacked</button><button data-p="3h">3 strips</button><button data-p="4">4 grid</button><button data-p="b">Border only</button></div>
+      <div class="row sub" id="canrow" hidden><button data-c="fh">Flip ↔</button><button data-c="fv">Flip ↕</button><button data-c="r180">Turn 180°</button><button data-c="paper">Fill paper with colour</button></div>
+      <div class="row"><label id="rigL" hidden>Size on puppet <input type="range" id="rigS" min="0.2" max="2" step="0.01" value="1"></label><label>Eye size <input type="range" id="eyes" min="0.5" max="2" step="0.05" value="1"></label><label>Picture size <input type="range" id="psize" min="0.2" max="3" step="0.05" value="1" disabled></label></div>
+      <div class="row"><span class="note">More parts:</span><button id="v_hback" aria-pressed="false">Back of head</button><button id="v_torsoB" aria-pressed="false">Body back</button><button id="v_torsoS" aria-pressed="false">Body side</button><button id="v_foot" aria-pressed="false">Shoes front</button></div>
+      <div class="row"><button id="clear">Clear this part</button><button id="blankAll">New blank character</button><button id="regen" hidden>Regenerate this view</button></div>
+    </details>
+  </section>
+  <div class="below">
+  <section class="card" aria-label="Pose">
+    <h2>Pose</h2>
+    <p class="note" id="micnote">Drag the body to walk. Drag a hand or foot to move an arm or leg.</p>
+    <div class="row" id="hands"><span class="note">Hands</span><button data-h="open">Open</button><button data-h="fist">Fist</button><button data-h="point">Point</button><button data-h="peace">Peace</button><button data-h="thumb">Thumbs up</button></div>
+    <div class="row"><button id="resetPose">Reset pose</button><button id="center">Re-center</button><label>Size <input type="range" id="scale" min="0.5" max="1.6" step="0.05" value="1"></label></div>
+    <details class="more"><summary>Fine-tune pose</summary>
+      <div class="row" id="posebar"><div class="seg" id="limbSel"><button data-l="armL" aria-pressed="true">Arm on left</button><button data-l="armR" aria-pressed="false">Arm on right</button><button data-l="legL" aria-pressed="false">Leg on left</button><button data-l="legR" aria-pressed="false">Leg on right</button></div>
+        <div class="seg" id="dragMode"><button data-m="side" aria-pressed="true">Drag: natural</button><button data-m="fb" aria-pressed="false">Drag: forward/back</button></div>
+        <div class="seg" id="bendMode"><button data-b="bend" aria-pressed="true">Bend elbow/knee</button><button data-b="straight" aria-pressed="false">Keep straight</button></div></div>
+      <div class="row sub" id="poseS"><label>Upper sideways <input type="range" id="pU1" min="-180" max="180" value="0"></label><label>Upper forward/back <input type="range" id="pU2" min="-90" max="90" value="0"></label><label>Lower sideways <input type="range" id="pL1" min="-180" max="180" value="0"></label><label>Lower forward/back <input type="range" id="pL2" min="-90" max="90" value="0"></label></div>
+      <div class="row"><label>Look up/down <input type="range" id="pitchS" min="-35" max="35" step="1" value="0"></label></div>
+    </details>
+  </section>
+  <section class="card" aria-label="Takes">
+    <div class="row between"><h2>Your recordings</h2><label id="readL" hidden><input type="checkbox" id="readA"> Read lines aloud</label></div>
+    <div class="takes" id="takes"></div>
+    <p class="note" id="takenote">Press Record at the top, move and talk, then press Stop.</p>
+  </section>
+  </div>
+  <details class="card more" aria-label="Turnaround"><summary>See all angles</summary>
+    <div class="turn" id="turn"></div>
+  </details>
+</main>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const circ=(cx,cy,r,a0,a1,n=40)=>Array.from({length:n+1},(_,i)=>{const a=(a0+(a1-a0)*i/n)*Math.PI/180;return[Math.round(cx+r*Math.cos(a)),Math.round(cy+r*Math.sin(a))]});
+const SK='#f4b98f',HR='#3b2417',VIEWS=['front','face','hback','ear','htop','q','side','qb','back','top','eye','nose','mouth','torso','torsoS','torsoB','arm','hand','handS','leg','foot','footS','bg'];
+const BODY=[],PARTS=['torso','torsoS','torsoB','arm','hand','handS','leg','foot','footS'],VW=v=>v==='bg'?800:400,VH=v=>v==='bg'?450:400;
+const SAMPLE={
+ front:{eyes:[[158,214],[242,214]],mouth:[200,284],nose:[200,248],j:{neck:[200,326],ear:[80,240]},strokes:[{c:HR,s:254,p:[[200,206]]},{c:'#1b1b1b',s:5,p:circ(200,206,127,0,360,64)}]},
+ face:{eyes:[],mouth:null,strokes:[{c:SK,s:194,p:[[200,236]]},{c:HR,s:34,p:circ(200,246,104,198,342)},{c:HR,s:30,p:[[200,150],[176,178]]},{c:HR,s:7,p:[[140,190],[174,185]]},{c:HR,s:7,p:[[226,185],[260,190]]},{c:'#ff9a9a',s:26,p:[[138,262]]},{c:'#ff9a9a',s:26,p:[[262,262]]}]},
+ hback:{eyes:[],mouth:null,strokes:[{c:'#2a180f',s:5,p:circ(200,120,70,40,140,14)}]},
+ ear:{eyes:[],mouth:null,strokes:[{c:SK,s:56,p:[[200,200],[200,206]]},{c:'#1b1b1b',s:4,p:circ(200,203,28,90,270,20)},{c:'#c97b55',s:5,p:circ(202,203,14,-70,200,16)}]},
+ htop:{eyes:[],mouth:null,strokes:[{c:HR,s:78,p:[[200,58]]},{c:'#ffd23f',s:16,p:[[166,92],[234,92]]},{c:'#2a180f',s:5,p:circ(200,58,24,200,330,12)}]},
+ side:{eyes:[[262,192]],mouth:[290,268],j:{neck:[195,322]},strokes:[{c:SK,s:240,p:[[195,210]]},
+ {c:SK,s:40,p:[[306,212],[322,230]]},{c:HR,s:52,p:circ(190,200,108,140,330)},{c:'#e8a67c',s:44,p:[[175,218]]},
+ {c:'#c97b55',s:5,p:circ(175,218,12,-60,200,16)},{c:'#ff9a9a',s:26,p:[[262,246]]},{c:HR,s:7,p:[[245,163],[275,166]]},{c:'#1b1b1b',s:4,p:circ(195,210,120,-60,240,50)}]},
+ nose:{eyes:[],mouth:null,strokes:[{c:'#d98a62',s:22,p:[[208,110],[160,250],[228,262]]}]},
+ q:{eyes:[],mouth:null,auto:true,strokes:[]},qb:{eyes:[],mouth:null,auto:true,strokes:[]},back:{eyes:[],mouth:null,auto:true,strokes:[]},
+ top:{eyes:[],mouth:null,strokes:[{c:SK,s:50,p:[[82,210]]},{c:SK,s:50,p:[[318,210]]},{c:SK,s:40,p:[[200,82]]},{c:HR,s:236,p:[[200,205]]},{c:'#2a180f',s:6,p:[[200,120],[196,170],[204,220],[200,280]]}]},
+ mouth:{eyes:[],mouth:null,strokes:[{c:'#c2425a',s:20,p:circ(200,330,145,236,304,20)},{c:'#d9566e',s:24,p:circ(200,120,112,58,122,20)},{c:'#5a1420',s:5,p:[[112,200],[288,200]]},{c:'#fff',s:6,p:[[185,188],[200,184]]}]},
+ eye:{eyes:[],mouth:null,strokes:[{c:'#fff',s:110,p:[[160,200],[240,200]]},{c:'#17142b',s:8,p:circ(200,330,160,234,306,24)},{c:'#17142b',s:6,p:circ(200,105,130,54,126,24)},{c:'#17142b',s:6,p:[[140,160],[126,138]]},{c:'#17142b',s:6,p:[[175,150],[170,124]]},{c:'#17142b',s:6,p:[[215,150],[222,125]]}]},
+ torso:{eyes:[],mouth:null,j:{neck:[200,40],shoulderL:[122,108],shoulderR:[278,108],hipL:[166,352],hipR:[234,352]},strokes:[
+ {c:SK,s:54,p:[[200,14],[200,70]]},{c:'#2337ff',s:120,p:[[170,330],[230,330]]},{c:'#ff3d7f',s:122,p:[[160,135],[160,250]]},{c:'#ff3d7f',s:122,p:[[240,135],[240,250]]},
+ {c:'#ff3d7f',s:84,p:[[124,112],[276,112]]},{c:'#e02a6a',s:10,p:circ(200,58,34,20,160,12)},{c:'#17142b',s:10,p:[[110,306],[290,306]]},{c:'#ffd23f',s:20,p:[[200,306]]},{c:'#1a29c4',s:5,p:[[132,316],[146,340],[150,362]]},{c:'#1a29c4',s:5,p:[[268,316],[254,340],[250,362]]},{c:'#1a29c4',s:4,p:[[204,316],[206,372]]}]},
+ torsoB:{eyes:[],mouth:null,strokes:[{c:SK,s:54,p:[[200,14],[200,70]]},{c:'#2337ff',s:120,p:[[170,330],[230,330]]},{c:'#ff3d7f',s:122,p:[[160,135],[160,250]]},{c:'#ff3d7f',s:122,p:[[240,135],[240,250]]},{c:'#ff3d7f',s:84,p:[[124,112],[276,112]]},{c:'#e02a6a',s:8,p:circ(200,30,32,40,140,10)},{c:'#d42f6f',s:4,p:[[200,80],[200,290]]},{c:'#17142b',s:10,p:[[110,306],[290,306]]},{c:'#17142b',s:7,p:[[158,298],[158,316]]},{c:'#17142b',s:7,p:[[242,298],[242,316]]},{c:'#17142b',s:7,p:[[200,298],[200,316]]},{c:'#1a29c4',s:5,p:[[146,324],[146,352],[164,364],[182,352],[182,324],[146,324]]},{c:'#1a29c4',s:5,p:[[218,324],[218,352],[236,364],[254,352],[254,324],[218,324]]},{c:'#1a29c4',s:4,p:[[200,318],[200,392]]}]},
+ torsoS:{eyes:[],mouth:null,j:{neck:[198,40],shoulder:[200,108],hip:[200,352]},strokes:[
+ {c:SK,s:52,p:[[198,14],[198,70]]},{c:'#2337ff',s:112,p:[[200,322],[200,340]]},{c:'#ff3d7f',s:118,p:[[200,118],[204,250]]},{c:'#17142b',s:10,p:[[144,306],[262,306]]}]},
+ arm:{eyes:[],mouth:null,j:{shoulder:[200,46],elbow:[200,202],wrist:[200,356]},strokes:[{c:SK,s:44,p:[[200,200],[200,362]]},{c:'#ff3d7f',s:58,p:[[200,40],[200,214]]},{c:'#e02a6a',s:10,p:[[172,214],[228,214]]}]},
+ hand:{eyes:[],mouth:null,j:{wrist:[200,372],palm:[200,282],thumb:[138,270],index:[164,206],middle:[200,198],ring:[236,206],pinky:[262,230]},strokes:[
+ {c:SK,s:60,p:[[200,330],[200,385]]},{c:SK,s:124,p:[[200,272]]},{c:SK,s:36,p:[[148,282],[100,226]]},{c:SK,s:32,p:[[166,214],[160,108]]},{c:SK,s:32,p:[[200,206],[200,92]]},
+ {c:SK,s:32,p:[[234,214],[240,110]]},{c:SK,s:28,p:[[260,236],[278,150]]},{c:'#d98a62',s:4,p:[[180,215],[178,170]]},{c:'#d98a62',s:4,p:[[218,215],[220,170]]},{c:'#d98a62',s:4,p:[[250,228],[258,180]]}]},
+ handS:{eyes:[],mouth:null,j:{wrist:[200,372],middle:[196,112]},strokes:[{c:SK,s:60,p:[[200,330],[200,385]]},{c:SK,s:92,p:[[194,236],[198,292]]},{c:SK,s:58,p:[[196,226],[194,118]]},{c:SK,s:36,p:[[226,286],[252,222]]},{c:'#dd9772',s:4,p:[[176,200],[184,206]]},{c:'#dd9772',s:4,p:[[174,160],[182,166]]},{c:'#dd9772',s:4,p:[[214,264],[232,236]]},{c:'#ffe3d3',s:14,p:[[211,118],[211,132]]},{c:'#ffe3d3',s:11,p:[[258,222],[256,232]]}]},
+ leg:{eyes:[],mouth:null,j:{hip:[200,34],knee:[200,202],ankle:[200,368]},strokes:[{c:'#2337ff',s:72,p:[[200,26],[200,372]]},{c:'#1a29c4',s:6,p:[[176,202],[224,202]]}]},
+ foot:{eyes:[],mouth:null,j:{ankle:[200,110]},strokes:[{c:'#fff',s:40,p:[[200,96],[200,128]]},{c:'#17142b',s:74,p:[[178,160],[222,160]]},{c:'#fff',s:10,p:[[160,190],[240,190]]}]},
+ footS:{eyes:[],mouth:null,j:{ankle:[168,110]},strokes:[{c:'#fff',s:40,p:[[168,96],[168,128]]},{c:'#17142b',s:66,p:[[160,160],[262,166]]},{c:'#fff',s:10,p:[[130,192],[290,196]]}]},
+ bgSample:{eyes:[],mouth:null,strokes:[{c:'#8fd3ff',s:800,p:[[0,0],[800,0]]},{c:'#ffe27a',s:90,p:[[660,90]]},{c:'#7fd17a',s:320,p:[[140,470]]},{c:'#5fbf6a',s:420,p:[[620,520]]},{c:'#e9f7ff',s:46,p:[[120,90],[200,90]]},{c:'#e9f7ff',s:36,p:[[160,70],[180,70]]},{c:'#4aa85a',s:120,p:[[0,430],[800,430]]}]}};
+SAMPLE.bg={eyes:[],mouth:null,strokes:[]};
+const RIG0={head:.62,torso:.8,arm:.8,hand:.3,leg:.95,foot:.55};
+const clone=o=>JSON.parse(JSON.stringify(o));
+let D;try{D=JSON.parse(localStorage.getItem('doodle-puppet-v6'))}catch(e){}
+if(!D||!D.front)D={eyeSize:1,...clone(SAMPLE)};for(const v of VIEWS)if(!D[v])D[v]=clone(SAMPLE[v]);if(!('nose' in D.front))D.front.nose=[200,228];D.rig=Object.assign({},RIG0,D.rig||{});
+const CHARV=['front','face','hback','ear','htop','eye','nose','mouth','torso','torsoS','torsoB','arm','hand','leg','foot','footS'];
+function blankStart(){if(D.blankStart)return false;for(const v of CHARV)if(D[v])D[v].strokes=[];D.blankStart=1;return true}
+blankStart();
+function splitHead(){if(D.front&&D.face&&!D.face.strokes.length&&D.front.strokes.length>2&&D.front.strokes[0].c===HR&&D.front.strokes[0].s===254){D.face.strokes=D.front.strokes.slice(2);D.front.strokes=D.front.strokes.slice(0,2);return true}return false}
+splitHead();
+// fix saved heads that still have the old, too-long face skin (it covered the neck)
+for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if(k.c===SK&&k.s===206&&k.p&&k.p.length===2&&k.p[0][1]===248){k.s=194;k.p=[[200,236]]}});
+if(D.bg&&!D.bg.blank0){if(D.bg.strokes.length===7&&D.bg.strokes[0].c==='#8fd3ff')D.bg.strokes=[];D.bg.blank0=1}
+if(D.torso&&!D.torso.pk){if(D.torso.strokes.length===8)D.torso.strokes.push(...clone(SAMPLE.torso.strokes.slice(8)));D.torso.pk=1}
+if(D.hand)D.hand.strokes=D.hand.strokes.filter(k=>k.c!=='#ffe3d3'&&k.c!=='#dd9772');
+let DB=null,UID=null;const dirty=new Set();let saveT;
+function save(v){try{localStorage.setItem('doodle-puppet-v6',JSON.stringify(D))}catch(e){}if(v)dirty.add(v);clearTimeout(saveT);saveT=setTimeout(flush,900)}
+function flush(){if(!DB)return;for(const v of dirty)DB.collection('data/users/'+UID).doc('v6view_'+v).set({json:JSON.stringify(D[v])}).catch(()=>{});
+ DB.collection('data/users/'+UID).doc('v6meta').set({eyeSize:D.eyeSize,rig:D.rig,blankStart:D.blankStart||0}).catch(()=>{});dirty.clear()}
+let view='front',tool='pen',color='#17142b',drag=null,cur=null,sel=null;
+const cache={},info={},IMG={},GEN={};let back=document.createElement('canvas'),widthTab=[];
+
+function image(url){if(!IMG[url]){const im=new Image();im.onload=()=>{for(const v of VIEWS)if(D[v].strokes.some(s=>s.img===url))bake(v);rebuild();drawPaper()};im.src=url;IMG[url]=im}return IMG[url]}
+// dotted guides: a blank tab shows a dotted outline of the example to draw over; guides are never part of the puppet
+let EDIT=false;const GUIDE={};
+// whole-head view while drawing any head part: parts you haven't drawn show as dotted lines, parts you have drawn show in
+// your own colours (a little faded), and the part you're on is drawn on top at full strength
+const HEADV=['front','face','hback','ear','htop'];
+function faceComposite(x,cur){const drawn=v=>D[v]&&D[v].strokes.length>0;
+ const part=(v,fn)=>{if(v===cur)return;x.save();if(drawn(v)){x.globalAlpha=.55;fn(cache[v])}else{const g=guideFor(v);if(g)fn(g)}x.restore()};
+ const whole=c=>x.drawImage(c,0,0,400,400);
+ if(cur!=='hback')part('htop',whole);
+ const ej=D.front.j&&D.front.j.ear;
+ if(ej)part('ear',c=>{const I=drawn('ear')&&info.ear?info.ear:{cx:200,cy:203},cx=info.front?info.front.cx:200;
+   x.save();x.translate(ej[0],ej[1]);x.translate(-I.cx,-I.cy);x.drawImage(c,0,0,400,400);x.restore();
+   x.save();x.translate(2*cx-ej[0],ej[1]);x.scale(-1,1);x.translate(-I.cx,-I.cy);x.drawImage(c,0,0,400,400);x.restore()});
+ part('front',whole);
+ if(cur==='hback')return;
+ part('face',whole)}
+function dotGuide(x,kind,cx,cy,kx){x.save();x.setLineDash([3,4]);x.strokeStyle='#8b93a7';x.lineWidth=2;x.beginPath();
+ if(kind==='eye'){const r=14*D.eyeSize;x.ellipse(cx,cy,r*kx,r*1.15,0,0,7)}else if(kind==='mouth'){x.moveTo(cx-24*kx,cy-3);x.quadraticCurveTo(cx,cy+12,cx+24*kx,cy-3)}else{x.moveTo(cx+2,cy-18);x.lineTo(cx-7*kx,cy+5);x.lineTo(cx+6*kx,cy+7)}
+ x.stroke();x.restore()}
+function guideFor(v,col){const key=v+(col||'');if(GUIDE[key])return GUIDE[key];const rgb=col||[139,147,167];const S=SAMPLE[v==='bg'?'bgSample':v];if(!S||!S.strokes||!S.strokes.length)return null;const W=VW(v)*2,H=VH(v)*2,t=document.createElement('canvas');t.width=W;t.height=H;
+ const x=t.getContext('2d');x.setTransform(2,0,0,2,0,0);x.lineCap=x.lineJoin='round';
+ for(const s of S.strokes){x.strokeStyle=x.fillStyle=s.c;x.lineWidth=s.s;if(s.p.length===1){x.beginPath();x.arc(s.p[0][0],s.p[0][1],s.s/2,0,7);x.fill()}else{x.beginPath();x.moveTo(...s.p[0]);for(const q of s.p.slice(1))x.lineTo(...q);x.stroke()}}
+ const d=x.getImageData(0,0,W,H).data,g=document.createElement('canvas');g.width=W;g.height=H;const gx=g.getContext('2d'),o=gx.createImageData(W,H),od=o.data;
+ const diff=(i,j)=>Math.abs(d[i]-d[j])+Math.abs(d[i+1]-d[j+1])+Math.abs(d[i+2]-d[j+2])+Math.abs(d[i+3]-d[j+3])*2>90;
+ for(let y=0;y<H-2;y++)for(let X=0;X<W-2;X++){const i=(y*W+X)*4;if((d[i+3]>0||d[i+8+3]>0||d[i+W*8+3]>0)&&(diff(i,i+8)||diff(i,i+W*8))&&((X+y)>>3)%2===0){od[i]=rgb[0];od[i+1]=rgb[1];od[i+2]=rgb[2];od[i+3]=255}}
+ gx.putImageData(o,0,0);return GUIDE[key]=g}
+function bake(v){const c=cache[v]||(cache[v]=document.createElement('canvas'));c._ver=(c._ver||0)+1;c.width=VW(v)*2;c.height=VH(v)*2;const x=c.getContext('2d');x.setTransform(2,0,0,2,0,0);x.lineCap=x.lineJoin='round';if(D[v].auto&&GEN[v])x.drawImage(GEN[v],0,0,VW(v),VH(v));
+ const STK=D[v].strokes.length||!SAMPLE[v]||v==='bg'||!(typeof CHARV!=='undefined'&&CHARV.includes(v))?D[v].strokes:SAMPLE[v].strokes;
+ for(const s of STK){if(s.img){const im=image(s.img);if(im instanceof HTMLCanvasElement||(im.complete&&im.naturalWidth))x.drawImage(im,s.x,s.y,s.w,s.h);continue}
+  if(s.txt){x.globalCompositeOperation='source-over';x.fillStyle=s.c;x.font='800 '+s.s+'px '+s.f+',sans-serif';x.textAlign='center';x.textBaseline='middle';x.fillText(s.txt,s.x,s.y);continue}
+  x.globalCompositeOperation=s.e?'destination-out':'source-over';x.strokeStyle=x.fillStyle=s.e?'#000':s.c;x.lineWidth=s.s;
+  if(s.p.length===1){x.beginPath();x.arc(s.p[0][0],s.p[0][1],s.s/2,0,7);x.fill()}else{x.beginPath();x.moveTo(...s.p[0]);for(const q of s.p.slice(1))x.lineTo(...q);x.stroke()}}
+ x.globalCompositeOperation='source-over'}
+function analyze(v){const CW=cache[v].width,CH=cache[v].height,d=cache[v].getContext('2d').getImageData(0,0,CW,CH).data;let x0=400,x1=0,y0=CH,y1=0;const pts=[],hist={};
+ for(let y=0;y<CH;y+=6)for(let x=0;x<CW;x+=6){const i=(y*CW+x)*4;if(d[i+3]>120){const X=x/2,Y=y/2;if(X<x0)x0=X;if(X>x1)x1=X;if(Y<y0)y0=Y;if(Y>y1)y1=Y;pts.push([X,Y]);const k=(d[i]>>4)+','+(d[i+1]>>4)+','+(d[i+2]>>4);hist[k]=(hist[k]||0)+1}}
+ if(!pts.length){x0=80;x1=320;y0=80;y1=330}
+ let best=null,bn=0;for(const k in hist)if(hist[k]>bn){bn=hist[k];best=k}
+ info[v]={x0,x1,y0,y1,w:Math.max(20,x1-x0),h:Math.max(20,y1-y0),cx:(x0+x1)/2,cy:(y0+y1)/2,pts,main:best?'rgb('+best.split(',').map(n=>n*16+8).join(',')+')':HR}}
+const mine=v=>info[v]&&info[v].pts.length>8;
+function rebuild(only){if(only&&!['front','side','top'].includes(only)){if(only!=='bg')analyze(only);if(PARTS.includes(only)){sliceAll();drawTurn()}if(['face','hback','ear','htop'].includes(only))drawTurn();return}
+ for(const v of['front','side','top','mouth','eye','nose','face','hback','ear','htop'])analyze(v);
+ const F=info.front,S=info.side,T=info.top,tp=T.pts;
+ // head width at every angle: from the top-view outline when drawn, else an ellipse through front width and side depth
+ const ext=a=>{const c=Math.cos(a),s=Math.sin(a);let lo=1e9,hi=-1e9;for(const [x,y] of tp){const p=(x-T.cx)*c+(T.cy-y)*s;if(p<lo)lo=p;if(p>hi)hi=p}return hi-lo};
+ const k0=tp.length>20?F.w/ext(0):0;
+ widthTab=Array.from({length:181},(_,d)=>{const a=d*Math.PI/180;return k0?k0*ext(a):Math.hypot(F.w*Math.cos(a),S.w*Math.sin(a))});
+ back.width=cache.front.width;back.height=cache.front.height;const b=back.getContext('2d');b.drawImage(cache.front,0,0);b.globalCompositeOperation='source-atop';
+ const jaw=(D.front.mouth?D.front.mouth[1]:F.cy+60)+40;b.fillStyle=tp.length>20?T.main:HR;b.fillRect(0,0,back.width,jaw*2);
+ b.fillStyle='#0000001f';b.fillRect(0,jaw*2,back.width,back.height);b.globalCompositeOperation='source-over';
+ buildHull();RC.clear();genAll();sliceAll();drawTurn()}
+
+// Generated views are truly flat 2D drawings, pieced together row by row from your own drawings and squashed sideways,
+// the way an animator sketches a turn: ¾ = back half of the side drawing + the whole front drawing;
+// ¾ back = the back drawing + front half of the side drawing; back = the back drawing, mirrored. No 3D, no shading.
+let HULL=null;const RC=new Map();
+function rowsOf(c){const W=c.width,H=c.height,d=c.getContext('2d').getImageData(0,0,W,H).data,L=new Int16Array(H).fill(-1),R=new Int16Array(H).fill(-1);
+ for(let y=0;y<H;y++){for(let x=0;x<W;x++)if(d[(y*W+x)*4+3]>100){L[y]=x;break}for(let x=W-1;x>=0;x--)if(d[(y*W+x)*4+3]>100){R[y]=x;break}}return{d,W,H,L,R}}
+function buildHull(){HULL={top:null};const T=info.top;if(T.pts.length<=20)return;
+ const td=cache.top.getContext('2d').getImageData(0,0,800,800).data,tcx=T.cx*2,tcy=T.cy*2,P=[];
+ for(let k=0;k<360;k++){const p=k*Math.PI/180,dx=Math.cos(p),dz=Math.sin(p);let r=0;for(let q=0;q<800;q++){const x=tcx+dx*q|0,y=tcy-dz*q|0;if(x<0||y<0||x>=800||y>=800)break;if(td[(y*800+x)*4+3]>100)r=q;else if(q>r+6)break}P.push([dx*r,dz*r])}
+ HULL.top=P;HULL.top0=topW(0)}
+const topW=a=>{const P=HULL.top,r=a*Math.PI/180,c=Math.cos(r),s=Math.sin(r);let mn=1e9,mx=-1e9;for(const [x,z] of P){const X=x*c+z*s;mn=Math.min(mn,X);mx=Math.max(mx,X)}return mx-mn};
+// Generated head views are flat 2D drawings layered from your own drawings, like an animator's turnaround sheet:
+// ¾ = the back of the side drawing with the front drawing laid over it, turned toward the side; ¾ back = the side's face edge
+// with the back of the head laid over it; back = the back of the head. The top view sets how wide the head gets.
+function genView(a){const R=800,cv=document.createElement('canvas');cv.width=cv.height=R;const x=cv.getContext('2d');x.setTransform(2,0,0,2,0,0);x.imageSmoothingQuality='high';
+ const F=info.front,S=info.side,k=HULL&&HULL.top?Math.max(.75,Math.min(1.25,topW(a)/HULL.top0/.92)):1,map=[];
+ if(a===45){const kF=.74*k,kS=.72*k,Xf=200+F.w*.11,Xb=Xf-kF*F.w*.28;
+  x.save();x.translate(Xb,0);x.scale(kS,1);x.translate(-S.cx,0);x.beginPath();x.rect(0,0,S.cx,400);x.clip();x.drawImage(cache.side,0,0,400,400);x.restore();
+  x.save();x.translate(Xf,0);x.scale(kF,1);x.translate(-F.cx,0);x.drawImage(cache.front,0,0,400,400);x.restore();map.push(Xf,kF)}
+ else if(a===135){const kB=.8*k,Xb=200-F.w*.08;
+  x.save();x.translate(Xb+kB*F.w*.3,0);x.scale(.6*k,1);x.translate(-S.cx,0);x.beginPath();x.rect(S.cx,0,400,400);x.clip();x.drawImage(cache.side,0,0,400,400);x.restore();
+  x.save();x.translate(Xb,0);x.scale(-kB,1);x.translate(-F.cx,0);x.drawImage(back,0,0,400,400);x.restore()}
+ else{x.save();x.translate(400,0);x.scale(-1,1);x.drawImage(back,0,0,400,400);x.restore()}
+ const o=document.createElement('canvas');o.width=o.height=R;const ox=o.getContext('2d');
+ for(let i=0;i<12;i++)ox.drawImage(cv,Math.cos(i*Math.PI/6)*3,Math.sin(i*Math.PI/6)*3);ox.globalCompositeOperation='source-in';ox.fillStyle='#17142b';ox.fillRect(0,0,R,R);ox.globalCompositeOperation='source-over';ox.drawImage(cv,0,0);
+ const mp=p=>p&&map.length?[map[0]+(p[0]-F.cx)*map[1],p[1]]:null;
+ return{cv:o,A:a===45?{eyes:D.front.eyes.map(mp),nose:mp(D.front.nose),mouth:mp(D.front.mouth)}:{eyes:[],nose:null,mouth:null}}}
+function genAll(){for(const [v,a] of [['q',45],['qb',135],['back',180]]){if(!D[v].auto)continue;const g=genView(a);GEN[v]=g.cv;if(!D[v].anchorsEdited){D[v].eyes=g.A.eyes;D[v].mouth=g.A.mouth;D[v].nose=g.A.nose}bake(v)}}
+// mouth shapes (visemes)
+const VIS={rest:{w:1,h:0,t:0,g:0},M:{w:.9,h:0,t:0,g:0,p:1},A:{w:1,h:1,t:.3,g:.5},E:{w:1.25,h:.36,t:1,g:0},I:{w:1.1,h:.5,t:1,g:.2},O:{w:.66,h:.85,t:0,g:.3},U:{w:.42,h:.45,t:0,g:0},F:{w:.95,h:.22,t:2,g:0},L:{w:.9,h:.55,t:.6,g:1},S:{w:1,h:.2,t:1,g:0},SH:{w:.6,h:.4,t:1,g:0},R:{w:.6,h:.42,t:0,g:.3}};
+const VK=Object.keys(VIS);
+const LBL={rest:'rest',M:'M B P',A:'ah',E:'ee',I:'ih',O:'oh',U:'oo',F:'F V',L:'L T D N',S:'S Z K',SH:'sh ch',R:'R'};
+const MS={...VIS.rest};
+function visemes(str){const out=[],s=str.toLowerCase();for(let i=0;i<s.length;i++){const c=s[i],n=s[i+1]||'',two=c+n;let v=null,d=75;
+ if(['oo','ou','ow','ew'].includes(two)){v='U';d=140;i++}else if(['ee','ea','ie'].includes(two)){v='E';d=140;i++}else if(two==='th'){v='L';i++}else if(two==='sh'||two==='ch'){v='SH';d=95;i++}
+ else if(c==='a'){v='A';d=120}else if(c==='e'){v='E';d=105}else if(c==='i'||c==='y'){v='I';d=105}else if(c==='o'){v='O';d=125}else if(c==='u'){v='U';d=115}
+ else if('mbp'.includes(c))v='M';else if('fv'.includes(c))v='F';else if('ltdn'.includes(c))v='L';else if('wq'.includes(c))v='U';else if(c==='r')v='R';else if('szckgxjh'.includes(c))v='S';
+ else if(/[.,!?;:]/.test(c)){v='rest';d=240}else if(c===' '){v='rest';d=40}
+ if(v){const l=out[out.length-1];if(l&&l.v===v&&v!=='rest')l.d+=d*.5;else out.push({v,d})}}return out}
+
+const eoff=document.createElement('canvas');eoff.width=eoff.height=200;
+function eye(x,cx,cy,lx,ly,blink,kx,mir){if(!mine('eye')||(EDIT&&!D.eye.strokes.length)){if(EDIT)dotGuide(x,'eye',cx,cy,kx);return}const I=info.eye,u=.15*D.eyeSize,o=eoff.getContext('2d');
+ o.setTransform(1,0,0,1,0,0);o.clearRect(0,0,200,200);o.setTransform(.5,0,0,.5,0,0);if(mir){o.translate(400,0);o.scale(-1,1)}o.drawImage(cache.eye,0,0,400,400);
+ const d=Math.hypot(lx-cx,ly-cy)||1,m=Math.min(1,d/60);let dx=(lx-cx)/d*m,dy=(ly-cy)/d*m;if(mir)dx=-dx;
+ const pr=I.h*.3,px=I.cx+dx*I.w*.22,py=I.cy+dy*I.h*.16;o.globalCompositeOperation='source-atop';o.fillStyle='#17142b';o.beginPath();o.arc(px,py,pr,0,7);o.fill();
+ o.fillStyle='#fff';o.beginPath();o.arc(px-pr*.35,py-pr*.4,pr*.3,0,7);o.fill();o.globalCompositeOperation='source-over';
+ const ccx=mir?400-I.cx:I.cx;x.save();x.translate(cx,cy);x.scale(kx,blink);x.drawImage(eoff,-ccx*u,-I.cy*u,400*u,400*u);x.restore()}
+function eyeB(x,cx,cy,lx,ly,blink,kx){const r=14*D.eyeSize;x.save();x.translate(cx,cy);x.scale(kx,blink);
+ x.fillStyle='#fff';x.strokeStyle='#17142b';x.lineWidth=3;x.beginPath();x.ellipse(0,0,r,r*1.15,0,0,7);x.fill();x.stroke();
+ const d=Math.hypot(lx-cx,ly-cy)||1,m=Math.min(r*.45,d*.08);x.fillStyle='#17142b';x.beginPath();x.arc((lx-cx)/d*m,(ly-cy)/d*m,r*.5,0,7);x.fill();
+ x.fillStyle='#fff';x.beginPath();x.arc((lx-cx)/d*m-r*.18,(ly-cy)/d*m-r*.2,r*.16,0,7);x.fill();x.restore()}
+function cav(x,mx,my,w,h,m){x.save();x.fillStyle='#4a0d18';x.beginPath();x.ellipse(mx,my,w,h,0,0,7);x.fill();x.clip();
+ x.fillStyle='#ff6f8e';x.beginPath();x.ellipse(mx,my+h*(1.1-m.g*.6),w*.7,h*.7,0,0,7);x.fill();
+ if(m.t>.1){x.fillStyle='#fff';x.globalAlpha=Math.min(1,m.t);x.fillRect(mx-w,my-h,w*2,Math.max(3,h*.38));if(m.t>1.4){x.fillStyle='#c9566e';x.fillRect(mx-w,my+h*.25,w*2,h)}}x.restore()}
+// your own mouth: drawn closed, split where the lips meet (y=200) and pulled apart into each shape
+function mouth(x,mx,my,kx,m){if(!mine('mouth')||(EDIT&&!D.mouth.strokes.length)){if(EDIT)dotGuide(x,'mouth',mx,my,kx);return}const I=info.mouth,u=.28,wk=m.w*kx,h=m.h*22,c=cache.mouth,L=mx-I.cx*u*wk;
+ if(h>1)cav(x,mx,my,I.w/2*u*wk*.9,h/2+1,m);
+ x.drawImage(c,0,0,800,400,L,my-h/2-200*u,400*u*wk,200*u);x.drawImage(c,0,400,800,400,L,my+h/2,400*u*wk,200*u)}
+function mouthB(x,mx,my,kx,m){const w=26*m.w*kx;x.lineCap='round';
+ if(m.h<.07){x.strokeStyle='#5a1420';x.lineWidth=5;x.beginPath();x.moveTo(mx-w,my-(m.p?0:4));x.quadraticCurveTo(mx,my+(m.p?0:10),mx+w,my-(m.p?0:4));x.stroke();return}
+ const h=3+m.h*24;cav(x,mx,my,w,h,m);x.strokeStyle='#17142b';x.lineWidth=3;x.beginPath();x.ellipse(mx,my,w,h,0,0,7);x.stroke()}
+
+// the puppet at any angle (degrees: 0 front, 90 facing right, 180 back, -90 facing left) in a 400 box centred on x=200
+// 2D turning: the head swaps between key drawings (front, ¾, side, ¾ back, back; mirrored for the left),
+// while the eyes, nose and mouth slide smoothly between their spots on each key drawing.
+const KEYS=[[0,'front'],[45,'q'],[90,'side'],[135,'qb'],[180,'back']],EK={front:1,q:.82,side:.62,qb:.6,back:.6},MK={front:1,q:.78,side:.45,qb:.4,back:.4},NK={front:1,q:.85,side:.7,qb:.6,back:.6},KEYV={front:1,q:1,side:1,qb:1,back:1};
+function nose(x,px,py,kx){if(!mine('nose')||(EDIT&&!D.nose.strokes.length)){if(EDIT)dotGuide(x,'nose',px,py,kx);return}const I=info.nose,u=.2;x.save();x.translate(px,py);x.scale(kx,1);x.drawImage(cache.nose,-I.cx*u,-I.cy*u,400*u,400*u);x.restore()}
+function feat(x,A,B,u,lx,ly,blink,m){const disp=!B||u<.5?A:B,a=D[A],b=B?D[B]:null,k=K=>B?K[A]+(K[B]-K[A])*u:K[A];
+ const pick=(pa,pb,own)=>pa&&pb?[pa[0]+(pb[0]-pa[0])*u,pa[1]+(pb[1]-pa[1])*u]:own;
+ for(let i=0;i<2;i++){const p=pick(a.eyes&&a.eyes[i],b&&b.eyes&&b.eyes[i],D[disp].eyes&&D[disp].eyes[i]);if(p)eye(x,p[0],p[1],lx,ly,blink,k(EK),i===1)}
+ {const p=pick(a.nose,b&&b.nose,D[disp].nose);if(p)nose(x,p[0],p[1],k(NK))}
+ {const p=pick(a.mouth,b&&b.mouth,D[disp].mouth);if(p)mouth(x,p[0],p[1],k(MK),m)}}
+// Smooth 2D turning: the side drawing widens as the front drawing narrows and slides toward the face side (or the back of the
+// head slides over it past 90°). Every in-between angle is a crisp, continuous 2D squash of your own drawings: no swaps, no fades.
+const ss=(a,b,x)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x)};
+function layer(x,img,cx0,X,kx){if(Math.abs(kx)<.015)return;x.save();x.translate(X,0);x.scale(kx,1);x.translate(-cx0,0);x.drawImage(img,0,0,400,400);x.restore()}
+const polished=v=>D[v]&&(!D[v].auto||D[v].strokes.length>0);
+// Head-turn rig, like a 2D smart-bone head turn: the head shape never changes. The Face layer, the eyes, nose and mouth wrap
+// around it as if painted on a ball (sliding and narrowing toward the edges, hidden past them), the Back of head layer comes
+// round from behind, ears ride the sides, and the Top piece shifts with depth. Works all the way round, plus looking up/down.
+const SURF=document.createElement('canvas');SURF.width=SURF.height=800;let PITCH=0;
+function wrapTex(c,src,th,cx,R,lim){lim=lim||1;for(let i=0;i<400;i++){const u0=Math.max(-lim,(i-cx)/R),u1=Math.min(lim,(i+1-cx)/R);if(u1<=u0)continue;const p0=Math.asin(u0)+th,p1=Math.asin(u1)+th;if(Math.cos(p0)<=0&&Math.cos(p1)<=0)continue;
+ const X0=cx+R*Math.sin(p0),X1=cx+R*Math.sin(p1),a=Math.min(X0,X1),w=Math.abs(X1-X0);c.drawImage(src,i*2,0,2,800,a-.3,0,w+.6,400)}}
+// jaw: below the mouth line the front half of the head is skin, so turning never shows hair under the chin
+function jawTex(cy,R){const src=cache.face;if(!src)return null;const y0=Math.round((D.front.mouth?D.front.mouth[1]:cy+R*.4)-R*.08);const key=y0+'|'+(src._ver||'');if(src._jaw&&src._jawKey===key)return src._jaw;
+ const d=src.getContext('2d').getImageData(0,0,800,800).data,cnt={};for(let i=0;i<d.length;i+=16)if(d[i+3]>250){const k=(d[i]>>3)+','+(d[i+1]>>3)+','+(d[i+2]>>3);cnt[k]=(cnt[k]||0)+1}
+ let best=null,bn=0;for(const k in cnt)if(cnt[k]>bn){bn=cnt[k];best=k}if(!best)return null;const [r,g,b]=best.split(',').map(v=>v*8+4);
+ const J=document.createElement('canvas');J.width=J.height=800;const jx=J.getContext('2d');jx.fillStyle=`rgb(${r},${g},${b})`;const cxF=info.front.cx,ey=(D.front.eyes&&D.front.eyes[0]?D.front.eyes[0][1]:cy)-R*.38,yb=cy+R*.8,ut=.66,ct=Math.sqrt(1-ut*ut);jx.beginPath();jx.moveTo(0,800);for(let i=0;i<=800;i+=4){const u=Math.min(1,Math.abs(i/2-cxF)/R),c=Math.sqrt(1-u*u);jx.lineTo(i,2*(u<=ut?ey:ey+(yb-ey)*(1-c/ct)))}jx.lineTo(800,800);jx.closePath();jx.fill();const B=document.createElement('canvas');B.width=B.height=800;const bx=B.getContext('2d');bx.fillStyle=jx.fillStyle;const sl=(yb-ey)/ct;bx.beginPath();bx.moveTo(0,800);for(let i=0;i<=800;i+=4){const u=Math.min(1,Math.abs(i/2-cxF)/R),c=Math.sqrt(1-u*u);bx.lineTo(i,2*Math.min(400,yb+sl*c))}bx.lineTo(800,800);bx.closePath();bx.fill();J._back=B;J._col=jx.fillStyle;J._yb=yb;const S=document.createElement('canvas');S.width=S.height=800;const sx2=S.getContext('2d');sx2.drawImage(J,0,0);sx2.globalCompositeOperation='destination-out';sx2.fillRect(2*(cxF-ut*R),0,4*ut*R,800);J._side=S;src._jaw=J;src._jawKey=key;return J}
+function render(x,ang,lx,ly,blink,m){const F=info.front;if(!F||!cache.front)return;const th=ang*Math.PI/180,cx=F.cx,R=F.w/2*.97,cy=F.cy,pitch=PITCH*Math.PI/180;
+ const onBall=(px,py)=>{const u=Math.max(-.98,Math.min(.98,(px-cx)/R)),ph=Math.asin(u),p=ph+th;return{X:cx+R*Math.sin(p),k:Math.cos(p),kx:Math.min(1.15,Math.cos(p)/Math.cos(ph)),Y:py}};
+ // top piece: behind the head, shifting with depth
+ if(mine('htop')){const k=.82+.18*Math.abs(Math.cos(th));x.save();x.translate(cx+R*.38*Math.sin(th),F.h*.06*Math.sin(pitch));x.scale(k,1);x.translate(-cx,0);x.drawImage(cache.htop,0,0,400,400);x.restore()}
+ const ears=[];if(mine('ear')&&D.front.j&&D.front.j.ear){const ey=D.front.j.ear[1]+F.h*.1*Math.sin(pitch);for(const [ph,mr] of [[-Math.PI/2,false],[Math.PI/2,true]]){const p=ph+th;ears.push({X:cx+R*1.01*Math.sin(p),Y:ey,mr,k:Math.cos(p)})}}
+ const drawEar=e=>{const I=info.ear;x.save();x.translate(e.X,e.Y);x.scale(e.mr?-1:1,1);x.translate(-I.cx,-I.cy);x.drawImage(cache.ear,0,0,400,400);x.restore()};
+ ears.filter(e=>e.k<0).forEach(drawEar);
+ x.drawImage(cache.front,0,0,400,400);
+ // everything painted on the head goes on a surface layer, then gets trimmed to the head shape
+ const sc=SURF.getContext('2d');sc.setTransform(1,0,0,1,0,0);sc.clearRect(0,0,800,800);sc.setTransform(2,0,0,2,0,0);
+ sc.save();sc.translate(0,cy+F.h/2*Math.sin(pitch)*.85);sc.scale(1,Math.cos(pitch));sc.translate(0,-cy);
+ if(mine('face')){const J=jawTex(cy,R);if(J)wrapTex(sc,J,th,cx,R);wrapTex(sc,cache.face,th,cx,R);if(J)wrapTex(sc,J._side,th,cx,R)}if(mine('hback'))wrapTex(sc,cache.hback,th+Math.PI,cx,R);if(mine('face')){const J=jawTex(cy,R);if(J){wrapTex(sc,J._back,th+Math.PI,cx,R);}}
+ const lyS=cy+(ly-cy-F.h/2*Math.sin(pitch)*.85)/Math.max(.5,Math.cos(pitch));
+ (D.front.eyes||[]).forEach((e,i)=>{if(!e)return;const b=onBall(e[0],e[1]);if(b.k>.04)eye(sc,b.X,b.Y,lx,lyS,blink,b.kx,i===1)});
+ if(D.front.nose){const b=onBall(...D.front.nose);if(b.k>.04)nose(sc,b.X,b.Y,b.kx)}
+ if(D.front.mouth){const b=onBall(...D.front.mouth);if(b.k>.04)mouth(sc,b.X,b.Y,b.kx,m)}
+ sc.restore();sc.setTransform(1,0,0,1,0,0);sc.globalCompositeOperation='destination-in';sc.drawImage(cache.front,0,0);sc.globalCompositeOperation='source-over';
+ x.drawImage(SURF,0,0,400,400);
+ ears.filter(e=>e.k>=0).forEach(drawEar)}
+// ===== jointed puppet =====
+// Arms and legs are drawn (or imported) in one piece and sliced at the elbow/knee, each slice keeping a round cap so bends look joined.
+// Hands are sliced into a palm and five finger bones that curl from the knuckles. Torso + waist is one piece.
+const SL={},TSURF=document.createElement('canvas');TSURF.width=TSURF.height=800;let POSE=null;
+const PRESET={open:[0,0,0,0,0],fist:[1,1,1,1,1],point:[1,0,1,1,1],peace:[1,0,0,1,1],thumb:[0,1,1,1,1]};
+// pose panel: pick a limb, then set each bone's sideways and forward/back angle; dragging can also work forward/back
+let DRAGM='side',SEL='armL',STRAIGHT=false;
+document.getElementById('bendMode').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;STRAIGHT=b.dataset.b==='straight';document.querySelectorAll('#bendMode button').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+function selLimb(l){SEL=l;document.querySelectorAll('#limbSel button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.l===l))}
+document.getElementById('limbSel').addEventListener('click',e=>{const b=e.target.closest('button');if(b)selLimb(b.dataset.l)});
+document.getElementById('dragMode').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;DRAGM=b.dataset.m;document.querySelectorAll('#dragMode button').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+['pU1','pU2','pL1','pL2'].forEach((id,i)=>document.getElementById(id).addEventListener('input',e=>{POSE[SEL][i]=e.target.value*Math.PI/180}));
+function syncPose(){const P=POSE[SEL];if(!P)return;['pU1','pU2','pL1','pL2'].forEach((id,i)=>{const el=document.getElementById(id);if(document.activeElement!==el)el.value=Math.round(P[i]*180/Math.PI)})}
+function restPose(){return{wristL:0,wristR:0,armL:[-.14,0,-.06,.2],armR:[.14,0,.06,.2],legL:[-.02,0,-.02,0],legR:[.02,0,.02,0],handL:[0,0,0,0,0],handR:[0,0,0,0,0]}}
+POSE=restPose();
+const J=(v,n)=>D[v].j&&D[v].j[n];
+function capR(v,p,dir){const c=cache[v].getContext('2d').getImageData(0,0,800,800).data,nx=-dir[1],ny=dir[0];let r=8;for(let q=4;q<120;q++){const x=(p[0]+nx*q)*2|0,y=(p[1]+ny*q)*2|0;if(x<0||y<0||x>=800||y>=800||c[(y*800+x)*4+3]<60)break;r=q}return r}
+function slice2(v,a,b,c){const A=J(v,a),B=J(v,b),C=J(v,c);if(!A||!B||!C)return null;const L=Math.hypot(C[0]-A[0],C[1]-A[1])||1,u=[(C[0]-A[0])/L,(C[1]-A[1])/L],cap=capR(v,B,u)+2;
+ const mk=side=>{const cv=document.createElement('canvas');cv.width=cv.height=800;const x=cv.getContext('2d');x.scale(2,2);x.beginPath();const px=-u[1],py=u[0],F=2000,sg=side;
+  x.moveTo(B[0]+px*F,B[1]+py*F);x.lineTo(B[0]-px*F,B[1]-py*F);x.lineTo(B[0]-px*F+sg*u[0]*F,B[1]-py*F+sg*u[1]*F);x.lineTo(B[0]+px*F+sg*u[0]*F,B[1]+py*F+sg*u[1]*F);x.closePath();
+  x.save();x.clip();x.drawImage(cache[v],0,0,400,400);x.restore();x.beginPath();x.arc(B[0],B[1],cap,0,7);x.clip();x.drawImage(cache[v],0,0,400,400);return cv};
+ return{up:mk(-1),lo:mk(1)}}
+function sliceHand(){const P=J('hand','palm');if(!P)return null;const names=['thumb','index','middle','ring','pinky'],K=names.map(n=>J('hand',n));if(K.some(k=>!k))return null;
+ const ang=K.map(k=>Math.atan2(k[1]-P[1],k[0]-P[0])),fingers=[];
+ for(let i=0;i<5;i++){const lo=i>0?(ang[i-1]+ang[i])/2:ang[0]-.9,hi=i<4?(ang[i]+ang[i+1])/2:ang[4]+.9,r=Math.hypot(K[i][0]-P[0],K[i][1]-P[1])*.78;
+  const cv=document.createElement('canvas');cv.width=cv.height=800;const x=cv.getContext('2d');x.scale(2,2);x.beginPath();x.moveTo(P[0],P[1]);for(let t=0;t<=12;t++){const a=lo+(hi-lo)*t/12;x.lineTo(P[0]+Math.cos(a)*900,P[1]+Math.sin(a)*900)}x.closePath();x.clip();
+  x.drawImage(cache.hand,0,0,400,400);x.globalCompositeOperation='destination-out';x.beginPath();x.arc(P[0],P[1],r,0,7);x.fill();fingers.push({cv,K:K[i],d:Math.atan2(K[i][1]-P[1],K[i][0]-P[0])})}
+ const palm=document.createElement('canvas');palm.width=palm.height=800;const px=palm.getContext('2d');px.drawImage(cache.hand,0,0);px.globalCompositeOperation='destination-out';for(const f of fingers)px.drawImage(f.cv,0,0);
+ return{palm,fingers,P}}
+function torsoBack(){const c=document.createElement('canvas');c.width=c.height=800;const x=c.getContext('2d');x.translate(800,0);x.scale(-1,1);x.drawImage(cache.torso,0,0);x.setTransform(1,0,0,1,0,0);
+ x.globalCompositeOperation='source-atop';x.fillStyle=info.torso?info.torso.main:'#ff3d7f';x.globalAlpha=.85;const hy=D.torso.j?Math.min(D.torso.j.hipL[1],D.torso.j.hipR[1]):352,ny=(D.torso.j&&D.torso.j.neck?D.torso.j.neck[1]:40)+34;x.fillRect(0,ny*2,800,(hy-44-ny)*2);return c}
+function torsoRows(){const d=cache.torso.getContext('2d').getImageData(0,0,800,800).data,out=[];
+ for(let y=0;y<800;y+=2){const h={};let best=null,bn=0;for(let x=0;x<800;x+=2){const i=(y*800+x)*4;if(d[i+3]<200)continue;const k=d[i]+','+d[i+1]+','+d[i+2];h[k]=(h[k]||0)+1;if(h[k]>bn){bn=h[k];best=k}}out.push(best?`rgb(${best})`:null)}return out}
+// Head turning, done properly: the head drawing is split automatically.
+//  - outline ring + hair (everything hair-coloured that is NOT next to the face) = still layer, never moves
+//  - the face (skin, eyebrows, cheeks...) + the fringe touching it = sliding layer that wraps round as the head turns
+function erodeInto(x,src,px){x.globalCompositeOperation='destination-in';for(let k=0;k<24;k++){const a=k/24*Math.PI*2;x.drawImage(src,Math.cos(a)*px,Math.sin(a)*px)}x.globalCompositeOperation='source-over'}
+function headColors(){const F=info.front;if(!F||!cache.front)return null;const d=cache.front.getContext('2d').getImageData(0,0,800,800).data,hh={},he={},cx=F.cx*2,cy=F.cy*2;
+ const top=(h,k)=>{h[k]=(h[k]||0)+1};
+ for(let k=0;k<720;k++){const a=k/720*Math.PI*2,dx=Math.cos(a),dy=Math.sin(a);let last=-1;for(let q=0;q<800;q++){const X=Math.round(cx+dx*q),Y=Math.round(cy+dy*q);if(X<0||Y<0||X>=800||Y>=800)break;if(d[(Y*800+X)*4+3]>200)last=q}
+  if(last<0)continue;const e=Math.max(0,last-3),i=(Math.round(cy+dy*e)*800+Math.round(cx+dx*e))*4;top(he,d[i]+','+d[i+1]+','+d[i+2]);
+  if(dy<.3){const hq=Math.max(0,last-26),i2=(Math.round(cy+dy*hq)*800+Math.round(cx+dx*hq))*4;if(d[i2+3]>200)top(hh,d[i2]+','+d[i2+1]+','+d[i2+2])}}
+ const best=h=>{const e=Object.entries(h).sort((a,b)=>b[1]-a[1])[0];return e?e[0].split(',').map(Number):null};return{edge:best(he)||[27,27,27],hair:best(hh)||[59,36,23]}}
+function headTex(){const C=SL.headCols;if(!cache.front||!C)return null;const c=document.createElement('canvas');c.width=c.height=800;const x=c.getContext('2d');x.drawImage(cache.front,0,0);erodeInto(x,cache.front,10);
+ const im=x.getImageData(0,0,800,800),d=im.data,near=(i,col,t)=>Math.abs(d[i]-col[0])+Math.abs(d[i+1]-col[1])+Math.abs(d[i+2]-col[2])<t;
+ // face mask = opaque pixels that aren't hair or outline coloured; grow it a little so the fringe touching the face comes along
+ const m=document.createElement('canvas');m.width=m.height=800;const mx=m.getContext('2d'),mi=mx.createImageData(800,800);
+ for(let i=0;i<d.length;i+=4)if(d[i+3]>150&&!near(i,C.hair,60)&&!near(i,C.edge,60))mi.data[i+3]=255;mx.putImageData(mi,0,0);
+ const g=document.createElement('canvas');g.width=g.height=800;const gx=g.getContext('2d');for(const r of[10,22,34])for(let k=0;k<20;k++){const a=k/20*Math.PI*2;gx.drawImage(m,Math.cos(a)*r,Math.sin(a)*r)}gx.drawImage(m,0,0);
+ const gd=gx.getImageData(0,0,800,800).data;for(let i=0;i<d.length;i+=4)if(d[i+3]&&gd[i+3]===0)d[i+3]=0;
+ x.putImageData(im,0,0);return c}
+function headBase(){const C=SL.headCols;if(!cache.front||!C)return null;const c=document.createElement('canvas');c.width=c.height=800;const x=c.getContext('2d');
+ x.drawImage(cache.front,0,0);x.globalCompositeOperation='source-in';x.fillStyle=`rgb(${C.edge})`;x.fillRect(0,0,800,800);x.globalCompositeOperation='source-over';
+ // still layer inside the outline: hair on top, skin from the ears down (jaw, chin, under the head) - never hair at the bottom
+ const inner=document.createElement('canvas');inner.width=inner.height=800;const ix=inner.getContext('2d'),ey=((D.front.j&&D.front.j.ear?D.front.j.ear[1]:info.front.cy)+16)*2;
+ ix.fillStyle=`rgb(${C.hair})`;ix.fillRect(0,0,800,ey);ix.fillStyle=`rgb(${C.skin||[244,185,143]})`;ix.fillRect(0,ey,800,800-ey);
+ erodeInto(ix,cache.front,10);x.drawImage(inner,0,0);
+ // keep the hair you drew (its own shading/lines) where it isn't part of the face area
+ const hairOnly=document.createElement('canvas');hairOnly.width=hairOnly.height=800;const hx=hairOnly.getContext('2d');hx.drawImage(cache.front,0,0);erodeInto(hx,cache.front,10);
+ if(SL.headTex){hx.globalCompositeOperation='destination-out';const t=document.createElement('canvas');t.width=t.height=800;const tx=t.getContext('2d');tx.drawImage(SL.headTex,0,0);
+  for(let k=0;k<12;k++){const a=k/12*Math.PI*2;hx.drawImage(t,Math.cos(a)*6,Math.sin(a)*6)}hx.drawImage(t,0,0)}
+ hx.globalCompositeOperation='source-over';const hd=hx.getImageData(0,0,800,800),dd=hd.data;
+ for(let i=0;i<dd.length;i+=4)if(dd[i+3]&&Math.abs(dd[i]-C.hair[0])+Math.abs(dd[i+1]-C.hair[1])+Math.abs(dd[i+2]-C.hair[2])>=60)dd[i+3]=0;hx.putImageData(hd,0,0);hx.clearRect(0,ey,800,800-ey);x.drawImage(hairOnly,0,0);return c}
+function sliceAll(){for(const v of['torso','torsoS','torsoB','arm','hand','handS','leg','foot','footS'])if(!info[v])analyze(v);SL.arm=slice2('arm','shoulder','elbow','wrist');SL.leg=slice2('leg','hip','knee','ankle');SL.hand=sliceHand();SL.tback=torsoBack();SL.headCols=headColors();SL.headTex=headTex();if(SL.headCols&&SL.headTex){const d=SL.headTex.getContext('2d').getImageData(0,0,800,800).data,h={};let b=null,n=0;for(let i=0;i<d.length;i+=16){if(d[i+3]<200)continue;const k=d[i]+','+d[i+1]+','+d[i+2];h[k]=(h[k]||0)+1;if(h[k]>n){n=h[k];b=k}}if(b)SL.headCols.skin=b.split(',').map(Number)}SL.headBase=headBase();SL.wrist=wristInfo();{const hb=document.createElement('canvas');hb.width=hb.height=800;const hx=hb.getContext('2d');hx.translate(800,0);hx.scale(-1,1);hx.drawImage(cache.hand,0,0);SL.handBack=hb}
+ {const he=document.createElement('canvas');he.width=he.height=800;const ex=he.getContext('2d');for(let dx=-36;dx<=36;dx+=3)for(const dy of[-6,0,6])ex.drawImage(cache.hand,dx,dy);ex.globalCompositeOperation='source-in';ex.fillStyle=info.hand?info.hand.main:'#f4b98f';ex.fillRect(0,0,800,800);SL.handEdge=he}
+ {const hs=document.createElement('canvas');hs.width=hs.height=800;const sx2=hs.getContext('2d');sx2.drawImage(cache.hand,0,0);sx2.globalCompositeOperation='source-in';sx2.fillStyle=info.hand?info.hand.main:'#f4b98f';sx2.fillRect(0,0,800,800);SL.handSil=hs}SL.trows=torsoRows()}
+const R2=(v,a)=>{const c=Math.cos(a),s=Math.sin(a);return[v[0]*c-v[1]*s,v[0]*s+v[1]*c]};
+const lerp2=(p,q,u)=>[p[0]+(q[0]-p[0])*u,p[1]+(q[1]-p[1])*u];
+// torso joints relative to the waist, for any turn angle (0..180), sliding between front, side and back
+function torsoJoints(t){const st=D.rig.torso,f=D.torso.j,sd=D.torsoS.j,hf=[(f.hipL[0]+f.hipR[0])/2,(f.hipL[1]+f.hipR[1])/2],hs=sd.hip;
+ const F={neck:f.neck,shoulderL:f.shoulderL,shoulderR:f.shoulderR,hipL:f.hipL,hipR:f.hipR},Sd={neck:sd.neck,shoulderL:sd.shoulder,shoulderR:sd.shoulder,hipL:sd.hip,hipR:sd.hip},out={};
+ for(const n in F){const pf=[(F[n][0]-hf[0])*st,(F[n][1]-hf[1])*st],ps=[(Sd[n][0]-hs[0])*st,(Sd[n][1]-hs[1])*st],pb=[-pf[0],pf[1]];
+  const r=t*Math.PI/180,c=Math.abs(Math.cos(r)),s2=Math.sin(r),q=t<=90?pf:pb;out[n]=[q[0]*c+ps[0]*s2,pf[1]]}return out}
+function limbGeo(kind,side,t){const v=kind,a=J(v,kind==='arm'?'shoulder':'hip'),b=J(v,kind==='arm'?'elbow':'knee'),c=J(v,kind==='arm'?'wrist':'ankle'),sc=D.rig[kind],mx=(side==='R'&&t<90)?-1:1;
+ const m=p=>[mx*p[0],p[1]],e1=m([b[0]-a[0],b[1]-a[1]]),e2=m([c[0]-b[0],c[1]-b[1]]);return{a,b,c,sc,mx,e1,e2,L1:Math.hypot(...e1)*sc,L2:Math.hypot(...e2)*sc,r1:Math.atan2(e1[1],e1[0]),r2:Math.atan2(e2[1],e2[0])}}
+// Each bone points in a real direction around the body (sideways and forward/back). As the puppet turns, sideways swings
+// fold away and forward swings open up, and a bone pointing at you gets shorter, so arms and legs turn with the body.
+function bodyProj(ab,fw,t){const r=t*Math.PI/180,dx=Math.sin(ab)*Math.cos(fw),dy=Math.cos(ab)*Math.cos(fw),dz=Math.sin(fw);return[dx*Math.cos(r)+dz*Math.sin(r),dy]}
+function drawLimb(x,kind,side,base,P4,t,dim,dry){const g=limbGeo(kind,side,t),sl=SL[kind];
+ const u1=bodyProj(P4[0],P4[1],t),u2=bodyProj(P4[2],P4[3],t),f1=Math.max(.35,Math.hypot(...u1)),f2=Math.max(.35,Math.hypot(...u2)),w1=Math.atan2(u1[1],u1[0]),w2=Math.atan2(u2[1],u2[0]),a1=w1-g.r1,a2=w2-g.r2;
+ const v1=R2([g.e1[0],g.e1[1]*f1],a1),e=[base[0]+v1[0]*g.sc,base[1]+v1[1]*g.sc],v2=R2([g.e2[0],g.e2[1]*f2],a2),w=[e[0]+v2[0]*g.sc,e[1]+v2[1]*g.sc];
+ if(dry)return{elbow:e,end:w,dir:w2,mx:g.mx};
+ if(dim)x.filter='brightness(.82)';
+ const put=(cv,org,at,rot,f)=>{x.save();x.translate(at[0],at[1]);x.rotate(rot);x.scale(g.mx*g.sc,g.sc*f);x.translate(-org[0],-org[1]);x.drawImage(cv,0,0,400,400);x.restore()};
+ if(sl){put(sl.up,g.a,base,a1,f1);put(sl.lo,g.b,e,a2,f2)}else put(cache[kind],g.a,base,a1,f1);x.filter='none';
+ return{elbow:e,end:w,dir:w2,mx:g.mx}}
+function toBody(X,Y,ab0,fw0,t){const r=t*Math.PI/180,c=Math.cos(r),s=Math.sin(r);let dx=Math.sin(ab0)*Math.cos(fw0),dz=Math.sin(fw0);
+ if(DRAGM==='fb')dz=Math.max(-1,Math.min(1,X/Math.max(.35,s)));else if(Math.abs(c)>=.5)dx=Math.max(-1.5,Math.min(1.5,X/c));else dz=Math.max(-1,Math.min(1,X/s));const L=Math.hypot(dx,Y,dz)||1;return[Math.atan2(dx,Y),Math.asin(Math.max(-1,Math.min(1,dz/L)))]}
+// Posing in depth: when you drag a hand or foot closer than the limb's full reach, the missing length goes toward or away from
+// you instead of only sideways. Knees bend forward and elbows back, so lifting a foot in the front view raises the knee
+// toward you, and raising an arm in the front view lifts it forward. Keep straight raises and lowers the limb in one piece.
+function ik3D(kind,side,t,base,target){const g=limbGeo(kind,side,t),r=t*Math.PI/180,c=Math.cos(r),s=Math.sin(r);
+ const T=[target[0]-base[0],target[1]-base[1]],L1=g.L1,L2=g.L2,dRaw=Math.hypot(T[0],T[1])||1,u=[T[0]/dRaw,T[1]/dRaw,0];
+ const toBodyV=v=>{const dx=v[0]*c-v[2]*s,dz=v[0]*s+v[2]*c,dy=v[1],L=Math.hypot(dx,dy,dz)||1;return[Math.atan2(dx/L,dy/L),Math.asin(Math.max(-1,Math.min(1,dz/L)))]};
+ if(STRAIGHT){const k=Math.min(1,dRaw/(L1+L2)),vz=Math.sqrt(Math.max(0,1-k*k))*(c>=0?1:-1),b=toBodyV([u[0]*k,u[1]*k,vz]);return[...b,...b]}
+ const d=Math.max(Math.abs(L1-L2)+1,Math.min(L1+L2-.01,dRaw));
+ const pb=kind==='leg'?[0,0,1]:[side==='L'?-.45:.45,.25,-.85],pv=[pb[0]*c+pb[2]*s,pb[1],-pb[0]*s+pb[2]*c],dt=pv[0]*u[0]+pv[1]*u[1];
+ let P=[pv[0]-dt*u[0],pv[1]-dt*u[1],pv[2]];const pl=Math.hypot(...P);P=pl<1e-3?[0,0,1]:P.map(q=>q/pl);
+ const a=(L1*L1-L2*L2+d*d)/(2*d),h=Math.sqrt(Math.max(0,L1*L1-a*a)),E=[u[0]*a+P[0]*h,u[1]*a+P[1]*h,P[2]*h],W=[u[0]*d,u[1]*d,0];
+ return[...toBodyV(E),...toBodyV([W[0]-E[0],W[1]-E[1],W[2]-E[2]])]}
+function ikToPose(kind,side,t,base,target,prev){if(DRAGM!=='fb')return ik3D(kind,side,t,base,target);if(STRAIGHT){const u=Math.atan2(target[1]-base[1],target[0]-base[0]),b=toBody(Math.cos(u),Math.sin(u),prev[0],prev[1],t);return[...b,...b]}
+ const g=limbGeo(kind,side,t),[a1,b1]=solveIK(kind,side,t,base,target),u=a1+g.r1,l=b1+g.r2+a1;
+ return[...toBody(Math.cos(u),Math.sin(u),prev[0],prev[1],t),...toBody(Math.cos(l),Math.sin(l),prev[2],prev[3],t)]}
+// The hand turns as ONE picture the whole way round, like a thin plate: it narrows smoothly toward edge-on, then widens
+// again showing the back. Its thickness is drawn as a short stack of the same picture, so edge-on it is a solid sliver
+// (fingers pressed together) instead of vanishing. Nothing ever switches to a different picture.
+function wristInfo(){const W=J('arm','wrist'),E=J('arm','elbow'),Hw=J('hand','wrist'),Hp=J('hand','palm');if(!W||!E||!Hw||!Hp||!cache.arm)return null;
+ const L=Math.hypot(W[0]-E[0],W[1]-E[1])||1,u=[(W[0]-E[0])/L,(W[1]-E[1])/L],back=[W[0]-u[0]*10,W[1]-u[1]*10],r=capR('arm',back,u),d=cache.arm.getContext('2d').getImageData(Math.round(back[0]*2),Math.round(back[1]*2),1,1).data;
+ return{w:r*2,col:`rgb(${d[0]},${d[1]},${d[2]})`,len:Math.hypot(Hp[0]-Hw[0],Hp[1]-Hw[1])}}
+function drawWrist(x,at,dir,dim){const wi=SL.wrist;if(!wi)return;const wa=wi.w*D.rig.arm,len=wi.len*D.rig.hand*.75,ux=Math.cos(dir),uy=Math.sin(dir);
+ x.save();if(dim)x.filter='brightness(.82)';x.lineCap='round';x.strokeStyle=wi.col;
+ x.lineWidth=wa*.92;x.beginPath();x.moveTo(at[0]-ux*wa*.6,at[1]-uy*wa*.6);x.lineTo(at[0]+ux*len*.45,at[1]+uy*len*.45);x.stroke();
+ x.lineWidth=wa*.72;x.beginPath();x.moveTo(at[0],at[1]);x.lineTo(at[0]+ux*len,at[1]+uy*len);x.stroke();x.restore()}
+const WR={L:{p:null,lag:0},R:{p:null,lag:0}};let STAGECTX=null;
+function wristAuto(sd,dir,ctx){const w=WR[sd];let d=Math.atan2(Math.sin(Math.PI/2-dir),Math.cos(Math.PI/2-dir));const base=Math.max(-.45,Math.min(.45,d*.22));
+ if(ctx&&ctx===STAGECTX){if(w.p!==null){const v=Math.atan2(Math.sin(dir-w.p),Math.cos(dir-w.p));w.lag+=(-v*5-w.lag)*.18}w.p=dir;w.lag*=.94}
+ return base+Math.max(-.6,Math.min(.6,w.lag))}
+function drawHand(x,at,dir,mx,curls,t,sd){const H=SL.hand,w=J('hand','wrist'),m=J('hand','middle'),sc=D.rig.hand,r=t*Math.PI/180,ms=sd==='R'?-1:1,v=ms*Math.cos(r),sn=Math.sin(r),
+  I=info.hand,T=(I?I.w:200)*.13,ve=(v<0?-1:1)*Math.max(Math.abs(v),.09),hd=Math.atan2(m[1]-w[1],(m[0]-w[0])*ve),rot=dir-hd,useF=H&&!curls.every(c=>c<.02);
+ const once=()=>{if(!useF){x.drawImage(cache.hand,0,0,400,400);return}
+  x.drawImage(H.palm,0,0,400,400);
+  H.fingers.forEach((f,i)=>{const c=curls[i]||0;x.save();x.translate(f.K[0],f.K[1]);
+   if(i===0){const toward=Math.atan2(H.P[1]-f.K[1],H.P[0]-f.K[0])-f.d;x.rotate(Math.sign(Math.sin(toward))*c*1.1);x.scale(1-.25*c,1-.25*c)}
+   else{x.rotate(f.d);x.scale(1-.72*c,1);x.rotate(-f.d)}
+   x.translate(-f.K[0],-f.K[1]);x.drawImage(f.cv,0,0,400,400);x.restore()})};
+ const N=Math.abs(sn)>.03?14:1;
+ for(let k=0;k<N;k++){const fo=N===1?0:k/(N-1)-.5;x.save();x.translate(at[0],at[1]);x.rotate(rot);x.scale(sc,sc);x.translate(fo*T*sn*ms,0);x.scale(ve,1);x.translate(-w[0],-w[1]);
+  if(k<N-1&&SL.handSil)x.drawImage(SL.handSil,0,0,400,400);else once();x.restore()}}
+function drawFoot(x,at,t,mx,dim){const r=t*Math.PI/180,c=Math.abs(Math.cos(r)),s=Math.sin(r),sc=D.rig.foot,I=info.footS,an=J('footS','ankle');if(!I||!an)return;
+ const Fw=info.foot?Math.min(info.foot.w,I.w):I.w*.6,Wd=Math.hypot(Fw*c,I.w*s),kx=Wd/I.w,ax=an[0]+(I.cx-an[0])*c;
+ x.save();if(dim)x.filter='brightness(.82)';x.translate(at[0],at[1]);x.scale(sc*kx,sc);x.translate(-ax,-an[1]);x.drawImage(cache.footS,0,0,400,400);x.restore()}
+function torsoImage(t){if(t<30)return['torso',1];if(t<60)return['torso',.82];if(t<=120)return['torsoS',1];if(t<150)return['tback',.82];return['tback',1]}
+// draws the whole puppet with its waist at (0,0); returns where hands, feet and joints ended up
+function drawPuppet(x,ang,lookW,blink,m,P){const a=((ang%360)+540)%360-180,mir=a<0,t=Math.abs(a),s=Math.sin(t*Math.PI/180),out={};
+ x.save();if(mir)x.scale(-1,1);const lk=[mir?-lookW[0]:lookW[0],lookW[1]];
+ const jt=torsoJoints(t);out.J=jt;out.mir=mir;out.t=t;
+ const behind=s>.35,order=behind?['R','L']:['L','R'];
+ // legs: far leg first
+ const armDraw=sd=>{const dimA=behind&&sd==='R',g0=drawLimb(x,'arm',sd,jt['shoulder'+sd],P['arm'+sd],t,dimA,true),ov=(SL.wrist?SL.wrist.w*.45:12)*D.rig.arm,at=[g0.end[0]-Math.cos(g0.dir)*ov,g0.end[1]-Math.sin(g0.dir)*ov];
+  if(dimA)x.filter='brightness(.82)';drawHand(x,at,g0.dir+wristAuto(sd,g0.dir,x),g0.mx,P['hand'+sd],t,sd);x.filter='none';return drawLimb(x,'arm',sd,jt['shoulder'+sd],P['arm'+sd],t,dimA)};
+ // the far arm goes behind everything (legs and body), so from the side its hand never floats over the legs
+ const LN=P.lean||0,up=fn=>{x.save();x.rotate(LN);const r=fn();x.restore();return r};
+ const arms={};if(behind)arms.R=up(()=>armDraw('R'));
+ const legs={};for(const sd of order){const dimL=behind&&sd==='R',g0=drawLimb(x,'leg',sd,jt['hip'+sd],P['leg'+sd],t,dimL,true);drawFoot(x,g0.end,t,g0.mx,dimL);legs[sd]=drawLimb(x,'leg',sd,jt['hip'+sd],P['leg'+sd],t,dimL)}
+ x.save();x.rotate(LN);
+ // torso + waist
+ // torso: one constant shape (your front torso). The shirt, collar, belt and buckle wrap round it like the face does on the
+ // head, the back comes round from behind, and the body narrows smoothly toward the side view. No swapping, no doubling.
+ {const r=t*Math.PI/180,c=Math.cos(r),s2=Math.sin(r),F=info.torso,tf=D.torso.j,hm=[(tf.hipL[0]+tf.hipR[0])/2,(tf.hipL[1]+tf.hipR[1])/2],R=F.w/2*.98,cx0=F.cx,
+   Sw=info.torsoS?info.torsoS.w:F.w*.6,k=Math.hypot(Math.abs(c),Math.min(1,Sw/F.w)*s2),cut=(tf.neck?tf.neck[1]:40)+18,tc=TSURF.getContext('2d');
+  tc.setTransform(1,0,0,1,0,0);tc.clearRect(0,0,800,800);if(SL.trows)SL.trows.forEach((cl,j)=>{if(cl&&j*2>=cut*2){tc.fillStyle=cl;tc.fillRect(0,j*2,800,2)}});tc.drawImage(cache.torso,0,0,800,cut*2,0,0,800,cut*2);
+  for(let i=0;i<400;i++){const u=(i+.5-cx0)/R;if(u<=-1||u>=1)continue;const ph=Math.asin(u);
+   for(const [src,off] of [[cache.torso,0],[mine('torsoB')?cache.torsoB:SL.tback,Math.PI]]){const p=ph+r+off,kk=Math.cos(p);if(kk<=.01)continue;const X=cx0+R*Math.sin(p),w=kk/Math.max(.1,Math.cos(ph));
+    tc.drawImage(src,i*2,cut*2,2,800-cut*2,(X-w/2-.4)*2,cut*2,(w+1.2)*2,800-cut*2)}}
+  tc.globalCompositeOperation='destination-in';tc.drawImage(cache.torso,0,0);tc.globalCompositeOperation='source-over';
+  x.save();x.scale(D.rig.torso,D.rig.torso);x.translate(0,0);x.scale(k,1);x.translate(-hm[0],-hm[1]);x.drawImage(TSURF,0,0,400,400);x.restore()}
+ // head sits on the neck
+ const hn=D.front.j.neck,hs=D.rig.head,nk=jt.neck,tilt=P.headTilt||0;
+ x.save();x.translate(nk[0],nk[1]);x.rotate(tilt);if(mir)x.scale(-1,1);x.scale(hs,hs);x.translate(-hn[0],-hn[1]);
+ const lkL=R2(lk,-LN),lc=R2([lkL[0]-nk[0],lkL[1]-nk[1]],-tilt);if(mir)lc[0]=-lc[0];if(P.pitch!==undefined)PITCH=P.pitch;render(x,a,lc[0]/hs+hn[0],lc[1]/hs+hn[1],blink,m);x.restore();
+ if(!behind)arms.R=armDraw('R');arms.L=armDraw('L');
+ x.restore();
+ x.restore();
+ const fx=p=>[mir?-p[0]:p[0],p[1]],fl=p=>fx(R2(p,LN));out.lean=LN;{const F=info.front,q=R2([(F.cx-hn[0])*hs*(mir?-1:1),(F.cy-hn[1])*hs],tilt);out.head=fl([nk[0]+q[0],nk[1]+q[1]]);out.headR=F.w/2*hs;out.neckL=fl(nk)}out.handL=fl(arms.L.end);out.handR=fl(arms.R.end);out.footL=fx(legs.L.end);out.footR=fx(legs.R.end);out.neck=fx(jt.neck);
+ out.feetY=Math.max(legs.L.end[1],legs.R.end[1])+(J(t>45&&t<135?'footS':'foot','ankle')?(400-J('foot','ankle')[1])*D.rig.foot*.25:30);return out}
+// two-bone IK: put the hand (or foot) at target, bending the elbow (knee) the natural way
+function solveIK(kind,side,t,base,target){const g=limbGeo(kind,side,t),dx=target[0]-base[0],dy=target[1]-base[1],d=Math.max(Math.abs(g.L1-g.L2)+1,Math.min(g.L1+g.L2-.5,Math.hypot(dx,dy))),bA=Math.atan2(dy,dx);
+ const c1=Math.acos(Math.max(-1,Math.min(1,(g.L1*g.L1+d*d-g.L2*g.L2)/(2*g.L1*d)))),cands=[bA+c1,bA-c1].map(u=>{const e=[base[0]+Math.cos(u)*g.L1,base[1]+Math.sin(u)*g.L1],l=Math.atan2(target[1]-e[1],target[0]-e[0]);return{u,e,l}});
+ const sideX=side==='L'?-1:1,s=Math.sin(t*Math.PI/180);let pick;
+ if(kind==='leg')pick=s>.5?(cands[0].e[0]>cands[1].e[0]?cands[0]:cands[1]):(cands[0].e[0]*sideX>cands[1].e[0]*sideX?cands[0]:cands[1]);
+ else pick=s>.5?(cands[0].e[0]<cands[1].e[0]?cands[0]:cands[1]):(cands[0].e[0]*sideX>cands[1].e[0]*sideX?cands[0]:cands[1]);
+ const a1=pick.u-g.r1,b1=pick.l-g.r2-a1;return[a1,b1]}
+
+// sketchbook
+const pc=$('pc'),pctx=pc.getContext('2d'),paper=$('paper');
+function sizeCanvas(c){const r=c.getBoundingClientRect(),k=devicePixelRatio||1;c.width=Math.max(1,r.width*k);c.height=Math.max(1,r.height*k);return[r.width,r.height,k]}
+function drawPaper(){if(!cache[view])return;const blankTab=!D[view].strokes.length&&!(D[view].auto&&GEN[view]);const k=pc.width/VW(view);pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,VW(view),VH(view));const earShift=()=>{if(view==='ear'&&D.front.j&&D.front.j.ear){const I0=D.ear.strokes.length&&info.ear?info.ear:{cx:200,cy:203};pctx.translate(I0.cx-D.front.j.ear[0],I0.cy-D.front.j.ear[1])}};pctx.save();earShift();if(HEADV.includes(view))faceComposite(pctx,view);pctx.restore();if(adjOn)pctx.filter=fstr();if(!blankTab)pctx.drawImage(cache[view],0,0,VW(view),VH(view));if(flt){drawFloat(pctx);pctx.filter='none';outlineFloat(pctx)}pctx.filter='none';
+ if(lasso&&lasso.length>1){pctx.setLineDash([6,5]);pctx.strokeStyle='#ff3d7f';pctx.lineWidth=2;pctx.beginPath();pctx.moveTo(...lasso[0]);for(const q of lasso)pctx.lineTo(...q);pctx.stroke();pctx.setLineDash([])}
+ const V=D[view];if(!V.strokes.length&&!(V.auto&&GEN[view])){const gd=guideFor(view,[176,140,240]);if(gd){pctx.drawImage(gd,0,0,VW(view),VH(view));pctx.drawImage(gd,1,0,VW(view),VH(view))}}
+ pctx.save();earShift();EDIT=true;if(KEYV[view]||(HEADV.includes(view)&&view!=='hback'))feat(pctx,'front',null,0,200,240,1,VIS.rest);EDIT=false;pctx.restore();
+ if(view==='mouth')drawStrip();
+ if(cur&&!cur.e)for(const st of [cur,...(cur.ms||[])]){pctx.strokeStyle=st.c;pctx.lineWidth=st.s;pctx.lineCap=pctx.lineJoin='round';pctx.beginPath();pctx.moveTo(...st.p[0]);for(const q of st.p)pctx.lineTo(...q);pctx.stroke()}
+ if(tool==='anchor')anchors(V).forEach(p=>{pctx.setLineDash([6,5]);pctx.strokeStyle='#ff3d7f';pctx.lineWidth=2.5;pctx.beginPath();pctx.arc(p[0],p[1],V.j&&Object.values(V.j).includes(p)?14:28,0,7);pctx.stroke();pctx.setLineDash([]);
+  pctx.font='800 13px Nunito,sans-serif';pctx.fillStyle='#ff3d7f';pctx.textAlign='center';pctx.fillText(alabel(V,p),p[0],p[1]-34)});
+ if(tool==='part')for(const s of V.strokes)if(s.img){pctx.setLineDash([6,5]);pctx.strokeStyle=s===sel?'#ff3d7f':'#2337ff88';pctx.lineWidth=2;pctx.strokeRect(s.x,s.y,s.w,s.h);pctx.setLineDash([])}}
+const ro1=new ResizeObserver(()=>{sizeCanvas(pc);drawPaper()});ro1.observe(paper);
+const loc=e=>{const r=pc.getBoundingClientRect();return[Math.round((e.clientX-r.left)/r.width*VW(view)*10)/10,Math.round((e.clientY-r.top)/r.height*VH(view)*10)/10]};
+// ---- drawing tools ----
+const anchors=V=>[...(V.eyes||[]).filter(Boolean),...(V.nose?[V.nose]:[]),...(V.mouth?[V.mouth]:[]),...Object.values(V.j||{})];
+const alabel=(V,p)=>{if(p===V.mouth)return'mouth';if(p===V.nose)return'nose';for(const k in V.j||{})if(V.j[k]===p)return k.replace(/L$/,' (left)').replace(/R$/,' (right)');return'eye'};
+// drawing options: mirror (draw on one side, it appears on the other) and blank paper vs grid; remembered per browser
+let MIRROR='lr',GRID=false;try{const o=JSON.parse(localStorage.getItem('animEZ-draw2')||'{}');if(o.m==='off')MIRROR='off';if(o.g)GRID=true}catch(e){}
+const MNAME={off:'Mirror: off',lr:'Mirror: on'};
+const mirFns=()=>{const W=VW(view),H=VH(view),lr=p=>[W-p[0],p[1]],ud=p=>[p[0],H-p[1]];return MIRROR==='lr'?[lr]:MIRROR==='ud'?[ud]:MIRROR==='both'?[lr,ud,p=>ud(lr(p))]:[]};
+function drawOpts(){$('mirB').setAttribute('aria-pressed',MIRROR!=='off');$('mirB').textContent=MNAME[MIRROR];$('gridB').setAttribute('aria-pressed',GRID);$('gridB').textContent='Grid: '+(GRID?'on':'off');
+ paper.classList.toggle('blank',!GRID);$('mline').hidden=!(MIRROR==='lr'||MIRROR==='both');$('hline').hidden=!(MIRROR==='ud'||MIRROR==='both');try{localStorage.setItem('animEZ-draw2',JSON.stringify({m:MIRROR,g:GRID}))}catch(e){}}
+$('mirB').onclick=()=>{MIRROR=MIRROR==='off'?'lr':'off';drawOpts()};$('gridB').onclick=()=>{GRID=!GRID;drawOpts()};drawOpts();
+const UNDO={};const snap=()=>{const u=UNDO[view]=UNDO[view]||[];u.push(JSON.stringify(D[view].strokes));if(u.length>40)u.shift()};
+let flt=null,lasso=null,last=null,rast=false,adjOn=false;
+const WX=()=>cache[view].getContext('2d');
+const fstr=()=>`hue-rotate(${$('aH').value}deg) saturate(${$('aS').value}%) brightness(${$('aB').value}%) contrast(${$('aC').value}%) blur(${$('aBl').value}px) invert(${$('aI').checked?1:0})`;
+// raster edits are baked into one picture layer for the view, kept as an uploaded file when possible
+async function commitRaster(){const v=view,c=document.createElement('canvas');c.width=cache[v].width;c.height=cache[v].height;c.getContext('2d').drawImage(cache[v],0,0);
+ const key='mem:'+Date.now()+Math.random();IMG[key]=c;const item={img:key,x:0,y:0,w:VW(v),h:VH(v)};D[v].strokes=[item];D[v].auto=false;rebuild(v);drawPaper();
+ let url=null;if(ASSETS){try{const blob=await new Promise(r=>c.toBlob(r,'image/png'));url=(await ASSETS.upload(blob)).url}catch(e){}}
+ if(!url)url=c.toDataURL('image/png');IMG[url]=c;item.img=url;save(v)}
+function drawFloat(x){const f=flt;x.save();x.translate(f.x+f.w/2,f.y+f.h/2);x.rotate(f.r);x.scale(f.s*f.fx,f.s);x.drawImage(f.cv,-f.w/2,-f.h/2,f.w,f.h);x.restore()}
+function outlineFloat(x){const f=flt;x.save();x.translate(f.x+f.w/2,f.y+f.h/2);x.rotate(f.r);x.setLineDash([6,5]);x.strokeStyle='#ff3d7f';x.lineWidth=2;x.strokeRect(-f.w/2*f.s,-f.h/2*f.s,f.w*f.s,f.h*f.s);x.restore();x.setLineDash([])}
+const inFloat=p=>{const f=flt,dx=p[0]-(f.x+f.w/2),dy=p[1]-(f.y+f.h/2),c=Math.cos(-f.r),s=Math.sin(-f.r);return Math.abs(dx*c-dy*s)<=f.w/2*f.s+8&&Math.abs(dx*s+dy*c)<=f.h/2*f.s+8};
+function newFloat(cv,x,y,w,h){flt={cv,x,y,w,h,s:1,r:0,fx:1};$('fS').value=1;$('fR').value=0;$('selrow').hidden=false;drawPaper()}
+function placeFloat(){if(!flt)return;const x=WX();x.save();x.setTransform(2,0,0,2,0,0);drawFloat(x);x.restore();flt=null;$('selrow').hidden=true;commitRaster()}
+function floodMask(d,Wd,Hd,sx,sy,tol){const o=(sy*Wd+sx)*4,r=d[o],g=d[o+1],b=d[o+2],a=d[o+3],m=new Uint8Array(Wd*Hd),st=[sy*Wd+sx];let x0=Wd,x1=0,y0=Hd,y1=0;
+ while(st.length){const i=st.pop();if(m[i])continue;const q=i*4;if(Math.abs(d[q]-r)+Math.abs(d[q+1]-g)+Math.abs(d[q+2]-b)+Math.abs(d[q+3]-a)>tol)continue;m[i]=1;const x=i%Wd,y=(i-x)/Wd;
+  if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;if(x>0)st.push(i-1);if(x<Wd-1)st.push(i+1);if(y>0)st.push(i-Wd);if(y<Hd-1)st.push(i+Wd)}return{m,x0,x1,y0,y1}}
+const hex2=c=>{const n=parseInt(c.slice(1),16);return[n>>16&255,n>>8&255,n&255]};
+function fillAt(p){snap();const w=WX(),Wd=cache[view].width,Hd=cache[view].height,im=w.getImageData(0,0,Wd,Hd),d=im.data,{m}=floodMask(d,Wd,Hd,Math.min(Wd-1,p[0]*2|0),Math.min(Hd-1,p[1]*2|0),60),[r,g,b]=hex2(color);
+ for(let i=0;i<m.length;i++)if(m[i]){d[i*4]=r;d[i*4+1]=g;d[i*4+2]=b;d[i*4+3]=255}
+ // close the anti-aliased seam around the filled area
+ for(let i=0;i<m.length;i++)if(!m[i]&&(m[i-1]||m[i+1]||m[i-Wd]||m[i+Wd])&&d[i*4+3]<255){d[i*4]=r;d[i*4+1]=g;d[i*4+2]=b;d[i*4+3]=255}
+ w.putImageData(im,0,0);commitRaster()}
+function wandAt(p){const w=WX(),Wd=cache[view].width,Hd=cache[view].height,im=w.getImageData(0,0,Wd,Hd),d=im.data,r=floodMask(d,Wd,Hd,Math.min(Wd-1,p[0]*2|0),Math.min(Hd-1,p[1]*2|0),70);
+ const bw=r.x1-r.x0+1,bh=r.y1-r.y0+1;if(bw<2||bh<2)return;snap();const cv=document.createElement('canvas');cv.width=bw;cv.height=bh;const cx=cv.getContext('2d'),fi=cx.createImageData(bw,bh);
+ for(let y=r.y0;y<=r.y1;y++)for(let x=r.x0;x<=r.x1;x++){const i=y*Wd+x;if(!r.m[i])continue;const o=((y-r.y0)*bw+(x-r.x0))*4;for(let c=0;c<4;c++)fi.data[o+c]=d[i*4+c];d[i*4+3]=0}
+ cx.putImageData(fi,0,0);w.putImageData(im,0,0);newFloat(cv,r.x0/2,r.y0/2,bw/2,bh/2)}
+function lassoDone(pts){if(pts.length<3)return;let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const [x,y] of pts){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)}
+ const bw=Math.max(2,x1-x0),bh=Math.max(2,y1-y0);snap();const path=c=>{c.beginPath();c.moveTo(...pts[0]);for(const q of pts)c.lineTo(...q);c.closePath()};
+ const cv=document.createElement('canvas');cv.width=bw*2;cv.height=bh*2;const fx=cv.getContext('2d');fx.scale(2,2);fx.translate(-x0,-y0);path(fx);fx.clip();fx.drawImage(cache[view],0,0,VW(view),VH(view));
+ const w=WX();w.save();w.setTransform(2,0,0,2,0,0);path(w);w.clip();w.clearRect(0,0,VW(view),VH(view));w.restore();newFloat(cv,x0,y0,bw,bh)}
+function selectAll(){snap();const cv=document.createElement('canvas');cv.width=cache[view].width;cv.height=cache[view].height;cv.getContext('2d').drawImage(cache[view],0,0);WX().clearRect(0,0,cv.width,cv.height);newFloat(cv,0,0,VW(view),VH(view))}
+function smear(p,mode){const w=WX(),R=Math.max(6,+$('size').value),X=p[0]*2,Y=p[1]*2,LX=last[0]*2,LY=last[1]*2;w.save();w.setTransform(1,0,0,1,0,0);w.beginPath();w.arc(X,Y,R,0,7);w.clip();
+ if(mode==='special'){w.restore();warpAt(X,Y,X-LX,Y-LY,R*1.6,spMode);last=p;return}
+ if(mode==='smudge'){w.globalAlpha=.65;w.drawImage(cache[view],LX-R,LY-R,R*2,R*2,X-R,Y-R,R*2,R*2)}
+ else{const t=document.createElement('canvas'),P=R+12;t.width=t.height=P*2;t.getContext('2d').drawImage(cache[view],X-P,Y-P,P*2,P*2,0,0,P*2,P*2);w.filter='blur(3px)';w.drawImage(t,X-P,Y-P)}
+ w.restore();last=p}
+// Special: warp pushes pixels along the drag, shrink pulls them toward the brush centre, swirl twists them around it
+let spMode='warp',spT=0;
+$('spm').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;spMode=b.dataset.m;$('spm').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+function warpAt(X,Y,dx,dy,R,mode){const w=WX(),x0=Math.max(0,X-R|0),y0=Math.max(0,Y-R|0),x1=Math.min(cache[view].width,X+R|0),y1=Math.min(cache[view].height,Y+R|0),bw=x1-x0,bh=y1-y0;if(bw<2||bh<2)return;
+ const src=w.getImageData(x0,y0,bw,bh),dst=w.createImageData(bw,bh),S=src.data,T=dst.data,cx=X-x0,cy=Y-y0;
+ for(let y=0;y<bh;y++)for(let x=0;x<bw;x++){const ox=x-cx,oy=y-cy,d=Math.hypot(ox,oy),f=d<R?(1-d/R)**2:0,o=(y*bw+x)*4;let sx=x,sy=y;
+  if(f>0){if(mode==='shrink'){sx=cx+ox*(1+.14*f);sy=cy+oy*(1+.14*f)}else if(mode==='swirl'){const a=-.22*f,c=Math.cos(a),s=Math.sin(a);sx=cx+ox*c-oy*s;sy=cy+ox*s+oy*c}else{sx=x-dx*f;sy=y-dy*f}}
+  sx=Math.round(sx);sy=Math.round(sy);const i=(sx<0||sy<0||sx>=bw||sy>=bh)?o:(sy*bw+sx)*4;for(let c=0;c<4;c++)T[o+c]=S[i+c]}
+ w.putImageData(dst,x0,y0)}
+function pickAt(p){const d=WX().getImageData(Math.min(cache[view].width-1,p[0]*2|0),Math.min(cache[view].height-1,p[1]*2|0),1,1).data;if(d[3]<20)return;setColor('#'+[d[0],d[1],d[2]].map(n=>n.toString(16).padStart(2,'0')).join(''))}
+function textAt(p){const t=$('txtin').value.trim();if(!t){$('txtin').focus();return}snap();D[view].strokes.push({txt:t,x:p[0],y:p[1],c:color,s:Math.round(+$('size').value*1.6+14),f:$('txtf').value});bake(view);rebuild(view);save(view);drawPaper()}
+
+paper.addEventListener('pointerdown',e=>{paper.setPointerCapture(e.pointerId);const p=loc(e),V=D[view];
+ if(flt&&inFloat(p)){drag={flt:1,dx:p[0]-flt.x,dy:p[1]-flt.y};return}
+ if(flt)placeFloat();
+ if(tool==='anchor'){let b=null,bd=45;for(const a of anchors(V)){const d=Math.hypot(a[0]-p[0],a[1]-p[1]);if(d<bd){bd=d;b=a}}if(b)V.anchorsEdited=true;drag=b?{pt:b}:null;return}
+ if(tool==='part'){sel=null;for(const s of V.strokes)if(s.img&&!s.img.startsWith('mem:')&&!(s.x===0&&s.y===0&&s.w===VW(view))&&p[0]>=s.x&&p[0]<=s.x+s.w&&p[1]>=s.y&&p[1]<=s.y+s.h)sel=s;
+  $('psize').disabled=!sel;if(sel){snap();$('psize').value=sel.w/sel.ow;drag={part:sel,dx:p[0]-sel.x,dy:p[1]-sel.y}}drawPaper();return}
+ if(tool==='pick'){pickAt(p);return}if(tool==='fill'){fillAt(p);return}if(tool==='text'){textAt(p);return}if(tool==='wand'){wandAt(p);return}
+ if(tool==='transform'){selectAll();if(inFloat(p))drag={flt:1,dx:p[0]-flt.x,dy:p[1]-flt.y};return}
+ if(tool==='lasso'){lasso=[p];return}
+ if(tool==='smudge'||tool==='blur'||tool==='special'){snap();last=p;rast=true;if(tool==='special'&&spMode!=='warp'){clearInterval(spT);spT=setInterval(()=>{if(rast){smear(last,'special');drawPaper()}},45)}return}
+ snap();cur={c:color,s:+$('size').value,p:[p]};if(tool==='eraser'){cur.e=1;V.strokes.push(cur)}cur.fn=mirFns();cur.ms=cur.fn.map(fn=>{const m={c:cur.c,s:cur.s,p:[fn(p)]};if(cur.e){m.e=1;V.strokes.push(m)}return m});drawPaper()});
+paper.addEventListener('pointermove',e=>{const p=loc(e);
+ if(drag&&drag.flt){flt.x=p[0]-drag.dx;flt.y=p[1]-drag.dy;drawPaper();return}
+ if(drag&&drag.pt){drag.pt[0]=Math.max(0,Math.min(400,p[0]));drag.pt[1]=Math.max(0,Math.min(400,p[1]));if(PARTS.includes(view)&&!drag.t){drag.t=1}drawPaper();return}
+ if(drag&&drag.part){drag.part.x=p[0]-drag.dx;drag.part.y=p[1]-drag.dy;bake(view);drawPaper();return}
+ if(lasso){lasso.push(p);drawPaper();return}
+ if(rast){smear(p,tool);drawPaper();return}
+ if(cur){cur.p.push(p);if(cur.ms)cur.ms.forEach((m,i)=>m.p.push(cur.fn[i](p)));if(cur.e)bake(view);drawPaper()}});
+const up=()=>{if(drag&&drag.flt){drag=null;return}if(lasso){const l=lasso;lasso=null;lassoDone(l);drawPaper();return}if(rast){rast=false;clearInterval(spT);commitRaster();return}
+ if(drag){drag=null;bake(view);rebuild(view);if(PARTS.includes(view))sliceAll();save(view);drawPaper()}if(cur){const ms=cur.ms||[];delete cur.ms;delete cur.fn;ms.forEach(m=>delete m.fn);if(!cur.e){D[view].strokes.push(cur);ms.forEach(m=>D[view].strokes.push(m))}cur=null;bake(view);rebuild(view);save(view);drawPaper()}};
+paper.addEventListener('pointerup',up);paper.addEventListener('pointercancel',up);
+$('fS').oninput=e=>{if(flt){flt.s=+e.target.value;drawPaper()}};$('fR').oninput=e=>{if(flt){flt.r=e.target.value*Math.PI/180;drawPaper()}};
+$('fFlip').onclick=()=>{if(flt){flt.fx*=-1;drawPaper()}};$('fDone').onclick=()=>placeFloat();
+$('fDel').onclick=()=>{if(!flt)return;flt=null;$('selrow').hidden=true;commitRaster()};
+const toggleRow=(b,r)=>{const on=$(b).getAttribute('aria-pressed')!=='true';$(b).setAttribute('aria-pressed',on);$(r).hidden=!on;return on};
+$('b_adj').onclick=()=>{adjOn=toggleRow('b_adj','adjrow');drawPaper()};$('b_pan').onclick=()=>toggleRow('b_pan','panrow');$('b_can').onclick=()=>toggleRow('b_can','canrow');
+['aH','aS','aB','aC','aBl','aI'].forEach(id=>$(id).addEventListener('input',()=>drawPaper()));
+const resetAdj=()=>{$('aH').value=0;$('aS').value=100;$('aB').value=100;$('aC').value=100;$('aBl').value=0;$('aI').checked=false;drawPaper()};
+$('aReset').onclick=resetAdj;
+$('aApply').onclick=()=>{const fs=fstr();if(flt){const c=document.createElement('canvas');c.width=flt.cv.width;c.height=flt.cv.height;const x=c.getContext('2d');x.filter=fs;x.drawImage(flt.cv,0,0);flt.cv=c;resetAdj();return}
+ snap();const w=WX(),t=document.createElement('canvas');t.width=cache[view].width;t.height=cache[view].height;t.getContext('2d').drawImage(cache[view],0,0);w.save();w.setTransform(1,0,0,1,0,0);w.clearRect(0,0,t.width,t.height);w.filter=fs;w.drawImage(t,0,0);w.restore();resetAdj();commitRaster()};
+$('panrow').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(flt)placeFloat();const w=VW(view),h=VH(view),L=[];const k=b.dataset.p;
+ if(k==='2h')L.push([w/2,0,w/2,h]);if(k==='2v')L.push([0,h/2,w,h/2]);if(k==='3h')L.push([w/3,0,w/3,h],[2*w/3,0,2*w/3,h]);if(k==='4')L.push([w/2,0,w/2,h],[0,h/2,w,h/2]);
+ snap();for(const [a,b2,c,d] of L){D[view].strokes.push({c:'#17142b',s:18,p:[[a,b2],[c,d]]},{c:'#ffffff',s:11,p:[[a,b2],[c,d]]})}
+ D[view].strokes.push({c:'#17142b',s:8,p:[[2,2],[w-2,2],[w-2,h-2],[2,h-2],[2,2]]});bake(view);rebuild(view);save(view);drawPaper()});
+$('canrow').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(flt)placeFloat();snap();const w=WX(),W2=cache[view].width,H2=cache[view].height,t=document.createElement('canvas');t.width=W2;t.height=H2;t.getContext('2d').drawImage(cache[view],0,0);
+ w.save();w.setTransform(1,0,0,1,0,0);const k=b.dataset.c;
+ if(k==='paper'){w.globalCompositeOperation='destination-over';w.fillStyle=color;w.fillRect(0,0,W2,H2)}
+ else{w.clearRect(0,0,W2,H2);if(k==='fh')w.setTransform(-1,0,0,1,W2,0);if(k==='fv')w.setTransform(1,0,0,-1,0,H2);if(k==='r180')w.setTransform(-1,0,0,-1,W2,H2);w.drawImage(t,0,0)}
+ w.restore();commitRaster()});
+$('psize').oninput=e=>{if(!sel)return;const k=+e.target.value,cx=sel.x+sel.w/2,cy=sel.y+sel.h/2;sel.w=sel.ow*k;sel.h=sel.oh*k;sel.x=cx-sel.w/2;sel.y=cy-sel.h/2;bake(view);drawPaper()};
+$('psize').onchange=()=>{rebuild(view);save(view)};
+
+// import a picture as a part of the current view
+let ASSETS=null;
+$('imp').onclick=()=>$('file').click();
+$('file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+ try{const bm=await createImageBitmap(f),k=Math.min(1,600/Math.max(bm.width,bm.height)),c=document.createElement('canvas');c.width=Math.round(bm.width*k);c.height=Math.round(bm.height*k);c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
+  let url=null;if(ASSETS){try{const blob=await new Promise(r=>c.toBlob(r,'image/png'));url=(await ASSETS.upload(blob)).url}catch(err){}}
+  if(!url)url=c.toDataURL('image/png');
+  const fit=Math.min(VW(view)*.6/c.width,VH(view)*.6/c.height),w=c.width*fit,h=c.height*fit;
+  const part={img:url,x:(VW(view)-w)/2,y:(VH(view)-h)/2,w,h,ow:w,oh:h};D[view].strokes.push(part);sel=part;image(url);setTool('part');$('psize').disabled=false;$('psize').value=1;bake(view);rebuild(view);save(view);drawPaper()}
+ catch(err){$('hint').textContent='That file could not be opened as a picture. Try a PNG or JPG.'}};
+
+const PAL=['#17142b','#f4b98f','#8d5a3b','#3b2417','#ffd23f','#ff3d7f','#2337ff','#22b07d','#8fd3ff','#ffffff'];
+$('pal').innerHTML=PAL.map(c=>`<button class="sw" style="background:${c}" data-c="${c}" aria-label="Colour ${c}" aria-pressed="${c===color}"></button>`).join('')+'<label><input type="color" id="pick" value="#9b5de5" aria-label="Custom colour"></label>';
+const setColor=c=>{color=c;document.querySelectorAll('.sw').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===c));if(tool!=='pen')setTool('pen')};
+$('pal').addEventListener('click',e=>{const b=e.target.closest('.sw');if(b)setColor(b.dataset.c)});
+$('pick').addEventListener('input',e=>setColor(e.target.value));
+const HINTS={front:'Head: draw the head shape in your hair colour, with its outline. This part stays still when the head turns.',
+ face:'Face: draw the skin, fringe, eyebrows and cheeks. This part turns with the head.',
+ hback:'Back of head: what you see from behind.',
+ ear:'Ears: draw one ear. The other one copies it.',
+ htop:'Hair top: a bun, bow, hat or anything on top of the head.',
+ mouth:'Mouth: draw a closed mouth on the line. It will move when the puppet talks.',
+ eye:'Eyes: draw one eye without the black dot. The other eye copies it.',
+ nose:'Nose: draw the nose big in the middle.',
+ torsoB:'Body back: the body from behind.',torsoS:'Body side: the body from the side, facing right.',
+ torso:'Body: draw the shirt and the top of the trousers, facing you.',
+ arm:'Arms: draw one arm hanging down, shoulder at the top. The other arm copies it.',
+ hand:'Hands: draw one open hand, fingers up. The other hand copies it.',
+ leg:'Legs: draw one leg, hip at the top. The other leg copies it.',
+ foot:'Shoes front: a shoe seen from the front.',footS:'Shoes: draw one shoe from the side, toes pointing right.',
+ bg:'Backdrop: paint the scene behind your puppet.',
+ q:'',qb:'',back:'',side:'',top:'',handS:'',
+ joints:'Drag the pink circles to the joints (shoulder, elbow, wrist…).',
+ anchor:'Drag the pink circles to where the eyes, nose, mouth and ears go.',
+ part:'Tap a picture to select it, then drag to move it.'};
+const TOOLS=[['pen','✏️ Brush'],['eraser','Eraser'],['smudge','Smudge'],['blur','Blur'],['special','Special'],['fill','Fill'],['pick','Eyedropper'],['text','Text'],['lasso','Lasso'],['wand','Magic wand'],['transform','Transform'],['anchor','Joints & face'],['part','Parts']];
+{const MAIN=['pen','eraser','fill','pick'],btn=([n,l])=>`<button id="t_${n}" aria-pressed="${n==='pen'}">${l.replace('✏️ ','')}</button>`;$('tools').innerHTML=TOOLS.filter(t=>MAIN.includes(t[0])).map(btn).join('');$('tools2').innerHTML=TOOLS.filter(t=>!MAIN.includes(t[0])).map(btn).join('')}
+const TH={special:'Special: Warp pushes the drawing along as you drag; Shrink pulls it inward and Swirl twists it while you hold. Brush size sets the area.',smudge:'Smudge: drag to push colour around. Brush size sets how wide.',blur:'Blur: drag over an area to soften it. Brush size sets how wide.',fill:'Fill: tap an area to flood it with the current colour.',pick:'Eyedropper: tap anywhere to pick up that colour.',text:'Text: type above, choose a font, then tap the paper to place it. Brush size sets the text size.',
+ lasso:'Lasso: draw around something to cut it out. Then drag it, or scale, rotate, flip or delete it. Tap Done or outside to drop it.',wand:'Magic wand: tap an area of one colour to select it. Then drag, scale, rotate, flip or delete it.',transform:'Transform: tap the paper to pick up the whole drawing, then drag, scale, rotate or flip it. Tap Done to drop it.'};
+const updHint=()=>{$('hint').textContent=tool==='anchor'?(PARTS.includes(view)?HINTS.joints:['front','side','q'].includes(view)?HINTS.anchor:'Switch to Front or Side to place the eyes and mouth.'):tool==='part'?HINTS.part:TH[tool]||HINTS[view]};
+function setTool(t){if(flt&&t!=='transform')placeFloat();lasso=null;tool=t;for(const [n] of TOOLS)$('t_'+n).setAttribute('aria-pressed',n===t);$('txtrow').hidden=t!=='text';$('sprow').hidden=t!=='special';if(t!=='part'){sel=null;$('psize').disabled=true}updHint();drawPaper()}
+for(const [n] of TOOLS)$('t_'+n).onclick=()=>setTool(n);
+function drawStrip(){const c=$('vstrip'),r=c.getBoundingClientRect();if(!r.width)return;const k=devicePixelRatio||1;c.width=r.width*k;c.height=r.height*k;const x=c.getContext('2d'),cw=r.width/6;x.setTransform(k,0,0,k,0,0);
+ ['A','E','O','U','M','F'].forEach((v,i)=>{x.save();x.translate(cw*i+cw/2,34);const sc=Math.min(1.3,cw/70);x.scale(sc,sc);mouth(x,0,0,1,VIS[v]);x.restore();
+  x.fillStyle=getComputedStyle(c).color;x.font='800 13px Nunito,sans-serif';x.textAlign='center';x.fillText(LBL[v],cw*i+cw/2,r.height-6)})}
+const rigKey=v=>({face:'head',hback:'head',ear:'head',htop:'head',torso:'torso',torsoS:'torso',torsoB:'torso',handS:'hand',arm:'arm',hand:'hand',leg:'leg',foot:'foot',footS:'foot',front:'head',side:'head',q:'head',qb:'head',back:'head'})[v];
+$('rigS').oninput=e=>{const rk=rigKey(view);if(rk){D.rig[rk]=+e.target.value;drawTurn()}};$('rigS').onchange=()=>save();
+function setView(v){if(flt)placeFloat();lasso=null;view=v;for(const n of VIEWS)$('v_'+n).setAttribute('aria-pressed',n===v);paper.classList.toggle('wide',v==='bg');paper.classList.toggle('tall',BODY.includes(v));
+ $('guide').hidden=true;$('regen').hidden=true;{const rk=rigKey(v);$('rigL').hidden=!rk;if(rk)$('rigS').value=D.rig[rk]}$('guide').style.top=v==='mouth'?'50%':(D.front.eyes[0]?D.front.eyes[0][1]/VH(v)*100:24)+'%';$('vstrip').hidden=v!=='mouth';
+ if(tool==='anchor'&&!(['front','side','q'].includes(v)||PARTS.includes(v)))setTool('pen');sel=null;updHint();sizeCanvas(pc);drawPaper()}
+for(const n of VIEWS)$('v_'+n).onclick=()=>setView(n);
+$('eyes').value=D.eyeSize;$('eyes').oninput=e=>{D.eyeSize=+e.target.value;save();drawPaper();drawTurn()};
+$('undo').onclick=()=>{const u=UNDO[view];if(!u||!u.length)return;flt=null;$('selrow').hidden=true;D[view].strokes=JSON.parse(u.pop());sel=null;bake(view);rebuild(view);save(view);drawPaper()};
+let armed=0;$('clear').onclick=e=>{if(Date.now()-armed<2500){if(flt){flt=null;$('selrow').hidden=true}snap();D[view].strokes=[];bake(view);rebuild(view);save(view);drawPaper();e.target.textContent='Clear view';armed=0}else{armed=Date.now();e.target.textContent='Tap again to clear';setTimeout(()=>e.target.textContent='Clear view',2500)}};
+const CHAR=['front','face','hback','ear','htop','eye','nose','mouth','torso','torsoS','torsoB','arm','hand','leg','foot','footS'];let armedB=0;
+$('blankAll').onclick=e=>{if(Date.now()-armedB<2500){for(const v of CHAR){D[v].strokes=[];bake(v);save(v)}rebuild();sliceAll();drawPaper();e.target.textContent='New blank character';armedB=0;
+  $('hint').textContent='Blank character: draw each part on its tab (Head shape, Face, Torso, Arm, Hand, Leg, Foot side…). Joints stay where they were. Tap Sample on any tab to bring that part of the example back.'}
+ else{armedB=Date.now();e.target.textContent='Tap again: clears every character drawing';setTimeout(()=>e.target.textContent='New blank character',2500)}};
+$('sampleAll').onclick=()=>{for(const v of CHAR){D[v]=clone(SAMPLE[v]);bake(v);save(v)}rebuild();sliceAll();drawPaper()};
+$('reset').onclick=()=>{if(view==='bg'){snap();D.bg=clone(SAMPLE.bgSample);bake('bg');save('bg');drawPaper();return}if(flt){flt=null;$('selrow').hidden=true}snap();D[view]=clone(SAMPLE[view]);bake(view);rebuild(view);save(view);drawPaper()};
+
+// turnaround sheet
+const ANG=[0,45,90,135,180,-135,-90,-45],NM=['Front','¾ right','Right','¾ back R','Back','¾ back L','Left','¾ left'],DRAWN={0:1,90:1};
+function drawTurn(){const el=$('turn');if(!el.children.length)el.innerHTML=ANG.map((a,i)=>`<button data-a="${a}" class="${DRAWN[a]?'drawn':''}"><canvas></canvas>${NM[i]}${DRAWN[a]?' ✎':''}</button>`).join('')+'';
+ el.querySelectorAll('button').forEach(b=>{const c=b.querySelector('canvas');c.width=160;c.height=320;const x=c.getContext('2d');x.setTransform(.4,0,0,.4,0,0);x.clearRect(0,0,400,800);
+  if(b.dataset.a==='top'){x.drawImage(cache.top,0,0,400,400);return}if(!D.torso||!SL.arm)return;x.translate(200,470);x.scale(.62,.62);drawPuppet(x,+b.dataset.a,[0,-400],1,VIS.rest,restPose())})}
+for(const v of VIEWS)bake(v);rebuild();setView('front');
+$('turn').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.dataset.a==='top')return;turnTo(+b.dataset.a)});
+let armedR=0;$('regen').onclick=e=>{if(Date.now()-armedR<2500){snap();D[view]={eyes:[],mouth:null,nose:null,auto:true,strokes:[]};rebuild();save(view);drawPaper();e.target.textContent='Regenerate this view';armedR=0}else{armedR=Date.now();e.target.textContent='Tap again: your edits here will be replaced';setTimeout(()=>e.target.textContent='Regenerate this view',2500)}};
+
+// stage
+const sc=$('sc'),sx=STAGECTX=sc.getContext('2d'),stage=$('stage');
+let SW=1,SH=1,K=1,pos={x:.5,y:.92},ang=0,angT=0,look={x:.5,y:.3},grab=null,keys={},hold=false,blinkAt=performance.now()+2500,scl=1,lean=0,lastX=.5,walk=0,turnDrag=false;
+const ro2=new ResizeObserver(()=>{[SW,SH,K]=sizeCanvas(sc)});ro2.observe(stage);
+const S=()=>SH*.86/900*scl;let HND=null,HG=null,M0=null,ik=null,walkPh=0,lastY=.92,lastT=0,walkSpd=0,kpa=0;
+function turnTo(a){angT=a+360*Math.round((ang-a)/360)}
+$('spin').onclick=()=>{angT=Math.round(ang/360)*360+360};
+$('turnS').addEventListener('input',e=>{turnDrag=true;turnTo(+e.target.value)});$('turnS').addEventListener('change',()=>turnDrag=false);
+$('center').onclick=()=>{pos={x:.5,y:.92};turnTo(0)};
+$('hands').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='resetPose'){POSE=restPose();return}const c=PRESET[b.dataset.h];if(c){POSE.handL=[...c];POSE.handR=[...c]}});
+const sp=e=>{const r=stage.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height}};
+const toW=e=>{const r=stage.getBoundingClientRect(),q=M0?M0.inverse().transformPoint(new DOMPoint(e.clientX-r.left,e.clientY-r.top)):{x:0,y:0};return[q.x,q.y]};
+stage.addEventListener('pointerdown',e=>{stage.focus();if(play&&!play.vo)return;const p=sp(e);
+ if(HND&&M0){const r=stage.getBoundingClientRect(),cx0=e.clientX-r.left,cy0=e.clientY-r.top;let best=null,bd=34;
+  for(const k of['handL','handR','footL','footR']){const q=M0.transformPoint(new DOMPoint(HND[k][0],HND[k][1])),d=Math.hypot(q.x-cx0,q.y-cy0);if(d<bd){bd=d;best=k}}
+  if(best){ik=best;stage.setPointerCapture(e.pointerId);return}
+  const sc0=Math.hypot(M0.a,M0.b),w0=toW(e),wl=HND.mir?[-w0[0],w0[1]]:w0,un=p=>HND.mir?[-p[0],p[1]]:p;
+  if(HND.neckL){const q=M0.transformPoint(new DOMPoint(HND.neckL[0],HND.neckL[1]));if(Math.hypot(q.x-cx0,q.y-cy0)<22){ik='lean';HG={a0:Math.atan2(wl[0],-wl[1]),l0:POSE.lean||0};stage.setPointerCapture(e.pointerId);return}}
+  if(HND.head){const q=M0.transformPoint(new DOMPoint(HND.head[0],HND.head[1]));if(Math.hypot(q.x-cx0,q.y-cy0)<HND.headR*sc0*.9){const nl=un(HND.neckL),v=[wl[0]-nl[0],wl[1]-nl[1]];
+   ik='head';HG={a0:Math.atan2(v[0],-v[1]),t0:POSE.headTilt||0,d0:Math.hypot(...v),p0:+$('pitchS').value};stage.setPointerCapture(e.pointerId);return}}}
+ const s=S()*400;if(Math.abs((p.x-pos.x)*SW)<s*.6&&(pos.y-p.y)*SH>0&&(pos.y-p.y)*SH<s*2.2){grab={dx:p.x-pos.x,dy:p.y-pos.y,lx:p.x,pa:((angT%360)+540)%360-180};stage.setPointerCapture(e.pointerId)}});
+stage.addEventListener('pointermove',e=>{const p=sp(e);look=p;
+ if(ik&&HND){let w=toW(e);if(HND.mir)w=[-w[0],w[1]];const cl=(v,m)=>Math.max(-m,Math.min(m,v));
+  if(ik==='lean'){POSE.lean=cl(HG.l0+Math.atan2(w[0],-w[1])-HG.a0,.7);return}
+  if(ik==='head'){const nl=HND.mir?[-HND.neckL[0],HND.neckL[1]]:HND.neckL,v=[w[0]-nl[0],w[1]-nl[1]];POSE.headTilt=cl(HG.t0+Math.atan2(v[0],-v[1])-HG.a0,.6);
+   $('pitchS').value=Math.round(cl(HG.p0-(Math.hypot(...v)-HG.d0)/HND.headR*25,20));return}
+  if(ik.startsWith('hand'))w=R2(w,-(HND.lean||0));const kind=ik.startsWith('hand')?'arm':'leg',sd=ik.slice(-1),base=HND.J[(kind==='arm'?'shoulder':'hip')+sd];POSE[kind+sd]=ikToPose(kind,sd,HND.t,base,w,POSE[kind+sd]);selLimb(kind+sd);return}
+ if(grab&&!(play&&play.vo)){pos={x:Math.max(0,Math.min(1,p.x-grab.dx)),y:Math.max(.2,Math.min(1,p.y-grab.dy))}}});
+const endGrab=()=>{grab=null;ik=null};stage.addEventListener('pointerup',endGrab);stage.addEventListener('pointercancel',endGrab);
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.code==='Space'){hold=true;e.preventDefault()}if(document.activeElement===stage&&e.key.startsWith('Arrow')){if(!Object.keys(keys).length)kpa=((angT%360)+540)%360-180;keys[e.key]=1;e.preventDefault()}});
+addEventListener('keyup',e=>{if(e.code==='Space')hold=false;if(keys[e.key]){delete keys[e.key];}});
+const hb=$('hold');hb.addEventListener('pointerdown',()=>{hold=true;hb.classList.add('on')});
+['pointerup','pointerleave','pointercancel'].forEach(t=>hb.addEventListener(t,()=>{hold=false;hb.classList.remove('on')}));
+
+// captions are painted on the canvas so they end up in exported video
+let capText='',capUntil=0;
+function say(txt,final){capText=txt;capUntil=performance.now()+3500;if(final&&rec)rec.lines.push([Math.round(performance.now()-rec.t0),txt])}
+function drawCap(t){if(!capText||t>capUntil)return;sx.font='800 '+Math.max(15,SH*.045)+'px Nunito,sans-serif';const words=capText.split(' '),lines=[];let l='';
+ for(const w of words){const tr=l?l+' '+w:w;if(sx.measureText(tr).width>SW*.8&&l){lines.push(l);l=w}else l=tr}lines.push(l);const lh=Math.max(15,SH*.045)*1.3,show=lines.slice(-2);
+ show.forEach((ln,i)=>{const y=SH-14-(show.length-1-i)*lh;sx.lineWidth=5;sx.strokeStyle='#000a';sx.textAlign='center';sx.strokeText(ln,SW/2,y);sx.fillStyle='#fff';sx.fillText(ln,SW/2,y)})}
+
+// recording and playback
+let rec=null,play=null,TAKES=[],TTS=null;
+const fmt=ms=>{const s=Math.round(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+function startRec(base){rec={t0:performance.now(),last:-1e9,f:[],lines:[],base};$('recB').textContent='■ Stop';$('recB').classList.add('on');$('recdot').hidden=false}
+function stopRec(){if(!rec)return;const r=rec;rec=null;$('recB').textContent='● Record';$('recB').classList.remove('on');$('recdot').hidden=true;
+ const dur=Math.round(performance.now()-r.t0);if(r.f.length<6)return;
+ const n=TAKES.length+1,tk={id:'take_'+Date.now().toString(36),name:r.base?r.base.name+' + voice':'Take '+n,dur,f:r.f,lines:r.lines,created:Date.now()};TAKES.unshift(tk);storeTake(tk);drawTakes()}
+$('recB').onclick=()=>{if(rec){if(play)endPlay();stopRec()}else{if(play)endPlay();startRec(null)}};
+function startPlay(tk,vo,onEnd){if(rec&&!vo)stopRec();play={tk,vo,t0:performance.now(),i:0,li:0,onEnd};capText='';if(vo)startRec(tk)}
+function endPlay(){if(!play)return;const p=play;play=null;turnTo(0);if(p.vo)stopRec();if(p.onEnd)p.onEnd();drawTakes()}
+function storeTake(tk){if(DB)DB.collection('data/users/'+UID).doc(tk.id).set({json:JSON.stringify(tk)}).catch(()=>{});else try{localStorage.setItem('doodle-puppet-takes',JSON.stringify(TAKES))}catch(e){}}
+function dropTake(tk){TAKES=TAKES.filter(t=>t!==tk);if(DB)DB.collection('data/users/'+UID).doc(tk.id).delete().catch(()=>{});else try{localStorage.setItem('doodle-puppet-takes',JSON.stringify(TAKES))}catch(e){}drawTakes()}
+try{TAKES=JSON.parse(localStorage.getItem('doodle-puppet-takes'))||[]}catch(e){TAKES=[]}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let DL=null,armedDel=null;const canVideo=!!(sc.captureStream&&window.MediaRecorder);
+function drawTakes(){const el=$('takes');if(!TAKES.length){el.innerHTML='<p class="empty">No takes yet. Press Record, then move your puppet and talk. Press Stop when you are done.</p>';return}
+ el.innerHTML=TAKES.map((t,i)=>`<div class="take"><b>${esc(t.name)}</b><span>${fmt(t.dur)} · ${t.lines.length} line${t.lines.length===1?'':'s'}</span>
+ <button data-i="${i}" data-a="play">${play&&play.tk===t&&!play.vo?'■ Stop':'▶ Play'}</button><button data-i="${i}" data-a="vo">${play&&play.tk===t&&play.vo?'■ Stop':'🎙 Voice-over'}</button>${canVideo?`<button data-i="${i}" data-a="vid">Video</button>`:''}<button data-i="${i}" data-a="del">${armedDel===t?'Sure?':'Delete'}</button></div>`).join('')}
+$('takes').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const tk=TAKES[+b.dataset.i],a=b.dataset.a;
+ if(a==='play'||a==='vo'){const same=play&&play.tk===tk;if(play)endPlay();if(!same)startPlay(tk,a==='vo');drawTakes()}
+ if(a==='del'){if(armedDel===tk){armedDel=null;dropTake(tk)}else{armedDel=tk;drawTakes();setTimeout(()=>{if(armedDel===tk){armedDel=null;drawTakes()}},2500)}}
+ if(a==='vid'){if(play)endPlay();const chunks=[],mr=new MediaRecorder(sc.captureStream(30),{mimeType:MediaRecorder.isTypeSupported('video/webm;codecs=vp9')?'video/webm;codecs=vp9':'video/webm'});
+  mr.ondataavailable=ev=>{if(ev.data.size)chunks.push(ev.data)};
+  mr.onstop=async()=>{const blob=new Blob(chunks,{type:'video/webm'});$('takenote').textContent='Video ready.';
+   if(!DL){$('takenote').textContent='Saving files is not available in this view; open the page in claude.ai to save videos.';return}
+   try{await DL.save({filename:tk.name.replace(/[^\w -]/g,'')+'.webm',data:blob});$('takenote').textContent='Video saved.'}catch(err){$('takenote').textContent=err&&err.code==='declined'?'Save cancelled.':'The video could not be saved here.'}};
+  $('takenote').textContent='Recording video of “'+tk.name+'”…';mr.start();startPlay(tk,false,()=>mr.stop());drawTakes()}});
+drawTakes();
+
+// mouth driver: a queue of shapes for your voice, a timed track for spoken lines
+let Q=[],qEnd=0,curV='rest',tts={on:false,seq:[],ms:0,at:0};
+const BAB=['ba','la','mo','tee','yo','wah','fi','do','nu','sha','ree'];
+const packPose=P=>[...P.armL,...P.armR,...P.legL,...P.legR,...P.handL,...P.handR,P.pitch||0,P.wristL||0,P.wristR||0,P.headTilt||0,P.lean||0].map(v=>Math.round(v*100)/100);
+const unpackPose=a=>a.length<26?null:({armL:a.slice(0,4),armR:a.slice(4,8),legL:a.slice(8,12),legR:a.slice(12,16),handL:a.slice(16,21),handR:a.slice(21,26),pitch:a[26]||0,wristL:a[27]||0,wristR:a[28]||0,headTilt:a[29]||0,lean:a[30]||0});
+let EP=restPose();
+function frame(t){
+ if(play){const F=play.tk.f,el=t-play.t0;while(play.i<F.length-1&&F[play.i+1][0]<=el)play.i++;const f=F[play.i];
+  pos={x:f[1],y:f[2]};ang=angT=f[3];scl=f[5];if(f.length>6&&!play.vo){const up=unpackPose(f.slice(6));if(up)POSE=up}
+  while(play.li<play.tk.lines.length&&play.tk.lines[play.li][0]<=el){const ln=play.tk.lines[play.li++][1];if(!play.vo){say(ln);if(TTS&&$('readA').checked)TTS.speak(ln).catch(()=>{})}}
+  if(!play.vo)curV=VK[f[4]];if(el>play.tk.dur)endPlay()}
+ else{scl=+$('scale').value;const st=.005;if(keys.ArrowLeft){pos.x=Math.max(0,pos.x-st)}if(keys.ArrowRight){pos.x=Math.min(1,pos.x+st)}
+  if(keys.ArrowUp){pos.y=Math.max(.1,pos.y-st)}if(keys.ArrowDown)pos.y=Math.min(1,pos.y+st);ang+=(angT-ang)*.12}
+ if(!play||play.vo){if(tts.on){const ph=tts.ms+(t-tts.at);let acc=0,v='rest';for(const q of tts.seq){acc+=q.d;if(acc>ph){v=q.v;break}}curV=v}
+  else{if(hold&&Q.length<3)Q.push(...visemes(BAB[Math.random()*BAB.length|0]+' '));
+   if(t>=qEnd){const n=Q.shift();if(n){const sp=Q.length>24?2:Q.length>10?1.4:1;curV=n.v;qEnd=t+n.d/sp}else curV='rest'}}}
+ syncPose();const T=VIS[curV];for(const k of['w','h','t','g'])MS[k]+=(T[k]-MS[k])*.42;MS.p=T.p;$('vis').textContent=LBL[curV];
+ if(rec&&t-rec.last>=50){rec.last=t;rec.f.push([Math.round(t-rec.t0),+pos.x.toFixed(4),+pos.y.toFixed(4),Math.round(ang*10)/10,VK.indexOf(curV),scl,...packPose(EP)]);$('recdot').textContent='● REC '+fmt(t-rec.t0);if(t-rec.t0>180000)stopRec()}
+ {const na=Math.round(((ang%360)+540)%360-180),A=Math.abs(na);if(!turnDrag)$('turnS').value=na;$('turnV').textContent=na+'° · '+(A<23?'Front':A>157?'Back':(na<0?'Left':'Right')+(A<68?' ¾':A>112?' back ¾':''))}
+ if(t>blinkAt+140)blinkAt=t+2000+Math.random()*3000;const blink=t>blinkAt?.1:1;
+ // natural rig: breathing, idle sway, lean into movement, walk bounce, nods while talking
+ // walking: speed comes from how far the puppet actually travelled, steps are timed to distance (no foot sliding feel)
+ const dtm=Math.max(1,Math.min(100,t-(lastT||t)));lastT=t;const vx=pos.x-lastX,dxp=vx*SW,dyp=(pos.y-lastY)*SH,dist=Math.hypot(dxp,dyp);lastX=pos.x;lastY=pos.y;
+ walkSpd+=(dist/dtm*1000-walkSpd)*.12;walk+=(Math.min(1,walkSpd/(SH*.22))-walk)*(walkSpd>5?.1:.06);if(walk<.002)walk=0;
+ walkPh+=dist/Math.max(20,S()*260)*Math.PI;lean+=(Math.max(-.12,Math.min(.12,dxp/dtm*.03))-lean)*.12;
+ const breathe=Math.sin(t/950)*.014,sway=Math.sin(t/1700)*.035+Math.sin(t/2900)*.015,nod=MS.h*.05*Math.sin(t/210),bob=-Math.abs(Math.cos(walkPh))*walk*12;
+ sx.setTransform(K,0,0,K,0,0);
+ if(D.bg.strokes.length){sx.fillStyle='#fff';sx.fillRect(0,0,SW,SH);{const k=Math.max(SW/800,SH/450),bw=800*k,bh=450*k;sx.drawImage(cache.bg,(SW-bw)/2,SH-bh,bw,bh)}}
+ else{sx.fillStyle='#ffffff';sx.fillRect(0,0,SW,SH)}
+ // walk cycle from movement (legs swing in side views, bob in front views), on top of your pose
+ // the walk is layered on your pose: legs walk while moving, arms only swing as much as they are relaxed (a raised arm
+ // stays raised), hands, head and everything else keep your pose, and it all settles back exactly when you stop
+ const A=walk,sw=Math.sin(walkPh),P0=POSE,R0=restPose(),relax=(a,b)=>Math.max(0,1-Math.hypot(...a.map((v,i)=>v-b[i]))/.9);
+ const armW=(P,Rr,d)=>{const k=relax(P,Rr)*A;return[P[0],P[1]+d*.38*k,P[2],P[3]+d*.38*k+.25*k]};
+ const legW=(P,Rr,d,ph)=>{const th=.42*d,kn=Math.max(0,Math.cos(ph))*.8,W=[Rr[0],th,Rr[2],th-kn];return P.map((v,i)=>v+(W[i]-v)*A)};
+ EP={armL:armW(P0.armL,R0.armL,-sw),armR:armW(P0.armR,R0.armR,sw),legL:legW(P0.legL,R0.legL,sw,walkPh),legR:legW(P0.legR,R0.legR,-sw,walkPh+Math.PI),
+  handL:P0.handL,handR:P0.handR,wristL:P0.wristL||0,wristR:P0.wristR||0,headTilt:nod*2+sway*.5+(P0.headTilt||0),lean:P0.lean||0,pitch:play&&!play.vo&&P0.pitch!==undefined?P0.pitch:+$('pitchS').value};
+ const s=S(),cx=pos.x*SW,cy=pos.y*SH,feet=HND?HND.feetY:360;
+ sx.fillStyle='#0003';sx.beginPath();sx.ellipse(cx,cy,130*s*(1+bob/60),14*s,0,0,7);sx.fill();
+ sx.save();sx.translate(cx,cy+bob*s*.5);sx.rotate(sway*.25+lean*.5);sx.scale(s*(1-breathe*.3),s*(1+breathe*.4));sx.translate(0,-feet);{const T=sx.getTransform();M0=new DOMMatrix([T.a/K,T.b/K,T.c/K,T.d/K,T.e/K,T.f/K])}
+ const lw=M0.inverse().transformPoint(new DOMPoint(look.x*SW,look.y*SH));
+ if(SL.arm&&D.torso)HND=drawPuppet(sx,ang,[lw.x,lw.y],blink,MS,EP);sx.restore();drawCap(t);
+ requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+
+const tail=(a,b)=>{let i=0;while(i<a.length&&a[i]===b[i])i++;return b.slice(i)};
+const use=n=>window.claude&&window.claude.use?window.claude.use(n).catch(()=>null):Promise.resolve(null);
+(async()=>{const d=await use('dictation');if(!d)return;const mic=$('mic');mic.hidden=false;let listening=false,last='';
+ $('micnote').textContent='Tap “Talk with my voice” and speak: each word is turned into mouth shapes as it comes in. Drag the puppet or use arrow keys to move it. It keeps the angle you set.';
+ d.onPartial(({text})=>{const add=tail(last,text);if(add)Q.push(...visemes(add));last=text;say(text)});
+ d.onFinal(({text})=>{const add=tail(last,text);if(add)Q.push(...visemes(add));Q.push({v:'rest',d:150});last='';say(text,true)});
+ d.onState(({state})=>{listening=state==='listening';mic.classList.toggle('on',listening);mic.textContent=listening?'■ Stop listening':'🎙 Talk with my voice'});
+ mic.onclick=()=>{if(listening){d.stop().catch(()=>{})}else{d.start().catch(err=>{if(err&&err.code==='not_granted')mic.hidden=true})}}})();
+(async()=>{const t=await use('tts');if(!t)return;TTS=t;$('sayf').hidden=false;$('readL').hidden=false;
+ t.onState(({state})=>{if(state==='speaking'&&!tts.on){tts.on=true;tts.ms=0;tts.at=performance.now()}if(state==='idle'||state==='paused')tts.on=false});
+ if(t.onPosition)t.onPosition(({ms})=>{tts.ms=ms;tts.at=performance.now()});
+ $('sayf').addEventListener('submit',e=>{e.preventDefault();const txt=$('sayt').value.trim();if(!txt)return;say(txt,true);tts.seq=visemes(txt);t.speak(txt).catch(err=>{tts.on=false;if(err&&err.code==='not_granted')$('sayf').hidden=true})})})();
+(async()=>{DL=await use('downloads')})();
+(async()=>{ASSETS=await use('assets')})();
+// keep drawings and takes in your private storage on claude.ai, so they follow you to other devices
+(async()=>{const [db,user]=await Promise.all([use('db'),use('user')]);if(!db||!user)return;let uid;try{uid=await user.id()}catch(e){return}if(!uid)return;
+ try{const snap=await db.collection('data/users/'+uid).get();const got={};const tk=[];for(const doc of snap.docs){const v=doc.data();const id=doc.id;if(!v)continue;
+   if(id&&id.startsWith('v6view_')&&v.json)got[id.slice(7)]=JSON.parse(v.json);else if(id==='v6meta'){D.blankStart=v.blankStart||0;if(v.eyeSize)D.eyeSize=v.eyeSize;if(v.rig)D.rig=Object.assign({},RIG0,v.rig)}else if(id&&id.startsWith('take_')&&v.json)tk.push(JSON.parse(v.json))}
+  DB=db;UID=uid;
+  if(Object.keys(got).length){for(const v in got)if(D[v])D[v]=got[v];if(splitHead()){dirty.add('front');dirty.add('face')}for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if(k.c===SK&&k.s===206&&k.p&&k.p.length===2&&k.p[0][1]===248){k.s=194;k.p=[[200,236]];dirty.add(v)}});if(blankStart())CHARV.forEach(v=>dirty.add(v));for(const v of VIEWS)bake(v);rebuild();drawPaper();$('eyes').value=D.eyeSize}else{VIEWS.forEach(v=>dirty.add(v));flush()}
+  const known=new Set(tk.map(t=>t.id));for(const t of TAKES)if(!known.has(t.id)){tk.push(t);storeTake(t)}
+  TAKES=tk.sort((a,b)=>b.created-a.created);drawTakes()}catch(e){}})();
+}
+</script>
