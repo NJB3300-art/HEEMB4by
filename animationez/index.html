@@ -143,8 +143,7 @@ body{background:#000}
       <input type="range" id="turnS" min="-180" max="180" step="1" value="0" list="turnTicks">
       <div class="ticks"><span>Back</span><span>Left</span><span>Front</span><span>Right</span><span>Back</span></div></div>
     <div class="row">
-      <button class="big" id="mic" hidden>🎙 Talk with my voice</button>
-      <button id="hold">Hold to babble (Space)</button>
+      <button class="big" id="mic">🎙 Live voice</button><span class="note" id="micmsg"></span>
       <form class="say" id="sayf" hidden><input id="sayt" placeholder="Type a line for the puppet to say" maxlength="300"><button class="on">Say it</button></form>
     </div>
     <div class="card" id="ed" hidden aria-label="Edit take">
@@ -1541,10 +1540,8 @@ stage.addEventListener('pointermove',e=>{const p=sp(e);look=p;
   if(ik.startsWith('hand'))w=R2(w,-(HND.lean||0));const kind=ik.startsWith('hand')?'arm':'leg',sd=ik.slice(-1),base=HND.J[(kind==='arm'?'shoulder':'hip')+sd];POSE[kind+sd]=ikToPose(kind,sd,HND.t,base,w,POSE[kind+sd]);selLimb(kind+sd);return}
  if(grab&&!(play&&play.vo)){pos={x:Math.max(0,Math.min(1,p.x-grab.dx)),y:Math.max(.2,Math.min(1,p.y-grab.dy))}}});
 const endGrab=()=>{grab=null;ik=null};stage.addEventListener('pointerup',endGrab);stage.addEventListener('pointercancel',endGrab);
-addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.code==='Space'){hold=true;e.preventDefault()}if(document.activeElement===stage&&e.key.startsWith('Arrow')){if(!Object.keys(keys).length)kpa=((angT%360)+540)%360-180;keys[e.key]=1;e.preventDefault()}});
-addEventListener('keyup',e=>{if(e.code==='Space')hold=false;if(keys[e.key]){delete keys[e.key];}});
-const hb=$('hold');hb.addEventListener('pointerdown',()=>{hold=true;hb.classList.add('on')});
-['pointerup','pointerleave','pointercancel'].forEach(t=>hb.addEventListener(t,()=>{hold=false;hb.classList.remove('on')}));
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(document.activeElement===stage&&e.key.startsWith('Arrow')){if(!Object.keys(keys).length)kpa=((angT%360)+540)%360-180;keys[e.key]=1;e.preventDefault()}});
+addEventListener('keyup',e=>{if(keys[e.key]){delete keys[e.key];}});
 
 // captions are painted on the canvas so they end up in exported video
 let capText='',capUntil=0;
@@ -1556,13 +1553,16 @@ function drawCap(t){if(!capText||t>capUntil)return;sx.font='800 '+Math.max(15,SH
 // recording and playback
 let rec=null,play=null,TAKES=[],TTS=null;
 const fmt=ms=>{const s=Math.round(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
-function startRec(base){rec={t0:performance.now(),last:-1e9,f:[],lines:[],base};$('recB').textContent='■ Stop';$('recB').classList.add('on');$('recdot').hidden=false}
+function startRec(base){rec={t0:performance.now(),last:-1e9,f:[],lines:[],base};if(LV&&window.MediaRecorder){try{const ch=[],mr=new MediaRecorder(LV.stream);mr.ondataavailable=e=>{if(e.data.size)ch.push(e.data)};mr.start();rec.mr=mr;rec.ch=ch}catch(e){}}$('recB').textContent='■ Stop';$('recB').classList.add('on');$('recdot').hidden=false}
 function stopRec(){if(!rec)return;const r=rec;rec=null;$('recB').textContent='● Record';$('recB').classList.remove('on');$('recdot').hidden=true;
  const dur=Math.round(performance.now()-r.t0);if(r.f.length<6)return;
- const n=TAKES.length+1,tk={id:'take_'+Date.now().toString(36),name:r.base?r.base.name+' + voice':'Take '+n,dur,f:r.f,lines:r.lines,created:Date.now()};TAKES.unshift(tk);storeTake(tk);drawTakes()}
+ const n=TAKES.length+1,tk={id:'take_'+Date.now().toString(36),name:r.base?r.base.name+' + voice':'Take '+n,dur,f:r.f,lines:r.lines,created:Date.now()};TAKES.unshift(tk);storeTake(tk);drawTakes();
+ if(r.mr){r.mr.onstop=async()=>{const blob=new Blob(r.ch,{type:r.mr.mimeType||'audio/webm'});if(!blob.size)return;let url=null;
+  if(ASSETS){try{url=(await ASSETS.upload(blob)).url}catch(e){}}
+  if(!url)url=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.readAsDataURL(blob)});tk.audio=url;storeTake(tk);drawTakes()};r.mr.stop()}}
 $('recB').onclick=()=>{if(rec){if(play)endPlay();stopRec()}else{if(play)endPlay();startRec(null)}};
-function startPlay(tk,vo,onEnd){if(rec&&!vo)stopRec();play={tk,vo,t0:performance.now(),i:0,li:0,onEnd};capText='';if(vo)startRec(tk)}
-function endPlay(){if(!play)return;const p=play;play=null;turnTo(0);if(p.vo)stopRec();if(p.onEnd)p.onEnd();drawTakes()}
+function startPlay(tk,vo,onEnd){if(rec&&!vo)stopRec();play={tk,vo,t0:performance.now(),i:0,li:0,onEnd};capText='';if(vo)startRec(tk);if(tk.audio&&!tk.ed){try{play.au=new Audio(tk.audio);play.au.play().catch(()=>{})}catch(e){}}}
+function endPlay(){if(!play)return;const p=play;play=null;if(p.au){p.au.pause();p.au=null}turnTo(0);if(p.vo)stopRec();if(p.onEnd)p.onEnd();drawTakes()}
 function storeTake(tk){if(DB)DB.collection('data/users/'+UID).doc(tk.id).set({json:JSON.stringify(tk)}).catch(()=>{});else try{localStorage.setItem('doodle-puppet-takes',JSON.stringify(TAKES))}catch(e){}}
 function dropTake(tk){TAKES=TAKES.filter(t=>t!==tk);if(DB)DB.collection('data/users/'+UID).doc(tk.id).delete().catch(()=>{});else try{localStorage.setItem('doodle-puppet-takes',JSON.stringify(TAKES))}catch(e){}drawTakes()}
 try{TAKES=JSON.parse(localStorage.getItem('doodle-puppet-takes'))||[]}catch(e){TAKES=[]}
@@ -1570,17 +1570,20 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 let DL=null,armedDel=null;const canVideo=!!(sc.captureStream&&window.MediaRecorder);
 function drawTakes(){const el=$('takes');if(!TAKES.length){el.innerHTML='<p class="empty">No takes yet. Press Record, then move your puppet and talk. Press Stop when you are done.</p>';return}
  el.innerHTML=TAKES.map((t,i)=>`<div class="take"><b>${esc(t.name)}</b><span>${fmt(t.dur)} · ${t.lines.length} line${t.lines.length===1?'':'s'}</span>
- <button data-i="${i}" data-a="play">${play&&play.tk===t&&!play.vo?'■ Stop':'▶ Play'}</button><button data-i="${i}" data-a="vo">${play&&play.tk===t&&play.vo?'■ Stop':'🎙 Voice-over'}</button><button data-i="${i}" data-a="edit">${EDO===t?'Editing…':'✂ Edit'}</button>${canVideo?`<button data-i="${i}" data-a="vid">Video</button>`:''}<button data-i="${i}" data-a="del">${armedDel===t?'Sure?':'Delete'}</button></div>`).join('')}
+ <button data-i="${i}" data-a="play">${play&&play.tk===t&&!play.vo?'■ Stop':'▶ Play'}</button>${t.audio?'<span class="note">🎙 voice</span>':''}<button data-i="${i}" data-a="edit">${EDO===t?'Editing…':'✂ Edit'}</button>${canVideo?`<button data-i="${i}" data-a="vid">Video</button>`:''}<button data-i="${i}" data-a="del">${armedDel===t?'Sure?':'Delete'}</button></div>`).join('')}
 $('takes').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const tk=TAKES[+b.dataset.i],a=b.dataset.a;
  if(a==='play'||a==='vo'){const same=play&&play.tk===tk;if(play)endPlay();if(!same)startPlay(tk,a==='vo');drawTakes()}
  if(a==='edit'){openEd(tk);return}
  if(a==='del'){if(armedDel===tk){armedDel=null;dropTake(tk)}else{armedDel=tk;drawTakes();setTimeout(()=>{if(armedDel===tk){armedDel=null;drawTakes()}},2500)}}
- if(a==='vid'){if(play)endPlay();const chunks=[],mr=new MediaRecorder(sc.captureStream(30),{mimeType:MediaRecorder.isTypeSupported('video/webm;codecs=vp9')?'video/webm;codecs=vp9':'video/webm'});
+ if(a==='vid'){if(play)endPlay();const vs=sc.captureStream(30);let actx=null,au=null;
+  if(tk.audio){try{actx=new AudioContext();au=new Audio(tk.audio);const src=actx.createMediaElementSource(au),dst=actx.createMediaStreamDestination();src.connect(dst);src.connect(actx.destination);dst.stream.getAudioTracks().forEach(t=>vs.addTrack(t))}catch(e){au=null}}
+  const chunks=[],mr=new MediaRecorder(vs,{mimeType:MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')?'video/webm;codecs=vp9,opus':'video/webm'});
   mr.ondataavailable=ev=>{if(ev.data.size)chunks.push(ev.data)};
   mr.onstop=async()=>{const blob=new Blob(chunks,{type:'video/webm'});$('takenote').textContent='Video ready.';
-   if(!DL){$('takenote').textContent='Saving files is not available in this view; open the page in claude.ai to save videos.';return}
+   if(actx)actx.close().catch(()=>{});
+   if(!DL){const a2=document.createElement('a');a2.href=URL.createObjectURL(blob);a2.download=tk.name.replace(/[^\w -]/g,'')+'.webm';document.body.append(a2);a2.click();a2.remove();$('takenote').textContent='Video saved.';return}
    try{await DL.save({filename:tk.name.replace(/[^\w -]/g,'')+'.webm',data:blob});$('takenote').textContent='Video saved.'}catch(err){$('takenote').textContent=err&&err.code==='declined'?'Save cancelled.':'The video could not be saved here.'}};
-  $('takenote').textContent='Recording video of “'+tk.name+'”…';mr.start();startPlay(tk,false,()=>mr.stop());drawTakes()}});
+  $('takenote').textContent='Recording video of “'+tk.name+'”…';mr.start();startPlay(tk,false,()=>mr.stop());if(au&&play){if(play.au){play.au.pause()}play.au=au;au.play().catch(()=>{})}drawTakes()}});
 drawTakes();
 
 // ===== edit a take: scrub, trim, cut, pause, speed, captions =====
@@ -1637,10 +1640,10 @@ function frame(t){
   if(!play.vo)curV=VK[f[4]];if(!play.ed&&el>play.tk.dur)endPlay()}
  else{scl=+$('scale').value;const st=.005;if(keys.ArrowLeft){pos.x=Math.max(0,pos.x-st)}if(keys.ArrowRight){pos.x=Math.min(1,pos.x+st)}
   if(keys.ArrowUp){pos.y=Math.max(.1,pos.y-st)}if(keys.ArrowDown)pos.y=Math.min(1,pos.y+st);ang+=(angT-ang)*.12}
- if(!play||play.vo){if(tts.on){const ph=tts.ms+(t-tts.at);let acc=0,v='rest';for(const q of tts.seq){acc+=q.d;if(acc>ph){v=q.v;break}}curV=v}
+ if(LV&&!play){liveTick(t);curV=LV.v}else if(!play||play.vo){if(tts.on){const ph=tts.ms+(t-tts.at);let acc=0,v='rest';for(const q of tts.seq){acc+=q.d;if(acc>ph){v=q.v;break}}curV=v}
   else{if(hold&&Q.length<3)Q.push(...visemes(BAB[Math.random()*BAB.length|0]+' '));
    if(t>=qEnd){const n=Q.shift();if(n){const sp=Q.length>24?2:Q.length>10?1.4:1;curV=n.v;qEnd=t+n.d/sp}else curV='rest'}}}
- syncPose();const T=VIS[curV];for(const k of['w','h','t','g'])MS[k]+=(T[k]-MS[k])*.42;MS.p=T.p;$('vis').textContent=LBL[curV];
+ syncPose();const T=VIS[curV],hm=LV&&!play&&curV!=='rest'&&curV!=='M'?.45+.85*LV.amp:1;for(const k of['w','h','t','g'])MS[k]+=((k==='h'?T[k]*hm:T[k])-MS[k])*.42;MS.p=T.p;$('vis').textContent=LBL[curV];
  if(rec&&t-rec.last>=50){rec.last=t;rec.f.push([Math.round(t-rec.t0),+pos.x.toFixed(4),+pos.y.toFixed(4),Math.round(ang*10)/10,VK.indexOf(curV),scl,...packPose(EP)]);$('recdot').textContent='● REC '+fmt(t-rec.t0);if(t-rec.t0>180000)stopRec()}
  {const na=Math.round(((ang%360)+540)%360-180),A=Math.abs(na);if(!turnDrag)$('turnS').value=na;$('turnV').textContent=na+'° · '+(A<23?'Front':A>157?'Back':(na<0?'Left':'Right')+(A<68?' ¾':A>112?' back ¾':''))}
  if(t>blinkAt+140)blinkAt=t+2000+Math.random()*3000;const blink=t>blinkAt?.1:1;
@@ -1669,14 +1672,36 @@ function frame(t){
  requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
 
+let LV=null;
+async function liveOn(){const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+ const ctx=new (window.AudioContext||window.webkitAudioContext)();const an=ctx.createAnalyser();an.fftSize=2048;an.smoothingTimeConstant=.35;ctx.createMediaStreamSource(stream).connect(an);
+ LV={ctx,an,stream,td:new Float32Array(2048),fd:new Float32Array(1024),sm:new Float32Array(1024),v:'rest',amp:0,since:0,floor:.004}}
+function liveOff(){if(!LV)return;LV.stream.getTracks().forEach(t=>t.stop());LV.ctx.close().catch(()=>{});LV=null}
+// loudness opens the mouth; where the sound's energy sits (low / middle / high / hiss) picks the vowel shape
+function liveTick(t){const L=LV,{an,td,fd}=L;an.getFloatTimeDomainData(td);let s2=0;for(let i=0;i<td.length;i++)s2+=td[i]*td[i];const rms=Math.sqrt(s2/td.length);
+ L.floor=rms<L.floor?L.floor*.9+rms*.1:L.floor*1.0015;L.floor=Math.max(.0015,Math.min(.05,L.floor));
+ const a=Math.max(0,Math.min(1,(rms-L.floor*2.2)/(.09))),amp=L.amp=L.amp*.5+a*.5;
+ an.getFloatFrequencyData(fd);const hz=L.ctx.sampleRate/an.fftSize,band=(lo,hi)=>{let p=0;for(let i=Math.floor(lo/hz);i<=Math.min(fd.length-1,Math.ceil(hi/hz));i++)p+=Math.pow(10,fd[i]/10);return p};
+ const p1=band(150,850),p2=band(850,2300),p3=band(2300,4200),p4=band(4200,9000),tot=p1+p2+p3+p4+1e-12;
+ // vowels: find the first two resonances (formants) of your voice in a smoothed spectrum
+ const sm=L.sm,K=Math.max(2,Math.round(80/hz));for(let i=0;i<fd.length;i++){let a2=0,n2=0;for(let j=i-K;j<=i+K;j++)if(j>=0&&j<fd.length){a2+=fd[j];n2++}sm[i]=a2/n2}
+ const peak=(lo,hi)=>{let b=-1,bv=-1e9;for(let i=Math.floor(lo/hz);i<=Math.ceil(hi/hz);i++)if(sm[i]>sm[i-1]&&sm[i]>=sm[i+1]&&sm[i]>bv){bv=sm[i];b=i}return b<0?0:b*hz};
+ const F1=peak(220,1000),F2=peak(Math.max(700,F1+250),3000);
+ let v;if(amp<.05)v=L.v==='rest'||L.v==='M'?'rest':'M';else if(p4/tot>.42)v=p4/tot>.6?'S':'SH';
+ else if(F1>620)v='A';else if(F2>1750)v=F1<420?'E':'I';else if(F2<1050)v=F1<420?'U':'O';else v=F1>480?'A':'I';
+ if(v!==L.v&&t-L.since>65){L.v=v;L.since=t}}
 const tail=(a,b)=>{let i=0;while(i<a.length&&a[i]===b[i])i++;return b.slice(i)};
 const use=n=>window.claude&&window.claude.use?window.claude.use(n).catch(()=>null):Promise.resolve(null);
-(async()=>{const d=await use('dictation');if(!d)return;const mic=$('mic');mic.hidden=false;let listening=false,last='';
- $('micnote').textContent='Tap “Talk with my voice” and speak: each word is turned into mouth shapes as it comes in. Drag the puppet or use arrow keys to move it. It keeps the angle you set.';
+const mic=$('mic');let DICT=null,dictOn=false;
+const micUI=()=>{const on=!!LV||dictOn;mic.classList.toggle('on',on);mic.textContent=on?'■ Stop voice':'🎙 Live voice'};
+mic.onclick=async()=>{if(LV){liveOff();micUI();$('micmsg').textContent='';return}if(dictOn){DICT.stop().catch(()=>{});return}
+ try{await liveOn();$('micmsg').textContent='Talk: her mouth follows your voice live. Press Record to save it with your voice.';micUI()}
+ catch(err){if(DICT){$('micmsg').textContent='The microphone can’t be used live here, so your words are turned into mouth shapes as they’re recognised.';DICT.start().catch(()=>{})}
+  else $('micmsg').textContent='This browser blocked the microphone. Allow it in the site settings, or open animationEZ on its website.'}};
+(async()=>{const d=await use('dictation');if(!d)return;DICT=d;let listening=false,last='';
  d.onPartial(({text})=>{const add=tail(last,text);if(add)Q.push(...visemes(add));last=text;say(text)});
  d.onFinal(({text})=>{const add=tail(last,text);if(add)Q.push(...visemes(add));Q.push({v:'rest',d:150});last='';say(text,true)});
- d.onState(({state})=>{listening=state==='listening';mic.classList.toggle('on',listening);mic.textContent=listening?'■ Stop listening':'🎙 Talk with my voice'});
- mic.onclick=()=>{if(listening){d.stop().catch(()=>{})}else{d.start().catch(err=>{if(err&&err.code==='not_granted')mic.hidden=true})}}})();
+ d.onState(({state})=>{listening=dictOn=state==='listening';micUI()})})();
 (async()=>{const t=await use('tts');if(!t)return;TTS=t;$('sayf').hidden=false;$('readL').hidden=false;
  t.onState(({state})=>{if(state==='speaking'&&!tts.on){tts.on=true;tts.ms=0;tts.at=performance.now()}if(state==='idle'||state==='paused')tts.on=false});
  if(t.onPosition)t.onPosition(({ms})=>{tts.ms=ms;tts.at=performance.now()});
