@@ -138,7 +138,7 @@ body{background:#000}
       <h1>animationEZ</h1><a href="../" style="font-weight:700;font-size:14px;color:inherit;opacity:.75;margin-left:10px" title="Back to Heemb4by">← Heemb4by</a>
       <div class="row"><button id="spin">Spin ↻</button><button class="rec" id="recB">● Record</button></div>
     </div>
-    <div class="stagebox" id="stage" tabindex="0" aria-label="Animation stage. Drag the puppet to walk it, drag a hand or foot to pose it, drag the head to tilt or nod it, drag the neck to lean the body, or use arrow keys."><canvas id="sc"></canvas><div class="vis" id="vis" hidden>rest</div><div class="recdot" id="recdot" hidden>● REC 0:00</div></div>
+    <div class="stagebox" id="stage" tabindex="0" aria-label="Animation stage. Drag the puppet to walk it, drag a hand or foot to pose it, drag the middle of the face to turn or nod the head, drag the edge of the head to tilt it, drag the neck to lean the body, or use arrow keys."><canvas id="sc"></canvas><div class="vis" id="vis" hidden>rest</div><div class="recdot" id="recdot" hidden>● REC 0:00</div></div>
     <div class="turnbar"><div class="row between"><label for="turnS">Turn</label><span id="turnV">0° · Front</span></div>
       <input type="range" id="turnS" min="-180" max="180" step="1" value="0" list="turnTicks">
       <div class="ticks"><span>Back</span><span>Left</span><span>Front</span><span>Right</span><span>Back</span></div></div>
@@ -1267,7 +1267,7 @@ function drawPuppet(x,ang,lookW,blink,m,P){const a=((ang%360)+540)%360-180,mir=a
  // head sits on the neck
  const hn=D.front.j.neck,hs=D.rig.head,nk=jt.neck,tilt=P.headTilt||0;
  x.save();x.translate(nk[0],nk[1]);x.rotate(tilt);if(mir)x.scale(-1,1);x.scale(hs,hs);x.translate(-hn[0],-hn[1]);
- const lkL=R2(lk,-LN),lc=R2([lkL[0]-nk[0],lkL[1]-nk[1]],-tilt);if(mir)lc[0]=-lc[0];if(P.pitch!==undefined)PITCH=P.pitch;render(x,a,lc[0]/hs+hn[0],lc[1]/hs+hn[1],blink,m);x.restore();
+ const lkL=R2(lk,-LN),lc=R2([lkL[0]-nk[0],lkL[1]-nk[1]],-tilt);if(mir)lc[0]=-lc[0];if(P.pitch!==undefined)PITCH=P.pitch;const ha=((a+(P.headYaw||0))%360+540)%360-180;render(x,ha,lc[0]/hs+hn[0],lc[1]/hs+hn[1],blink,m);x.restore();
  if(!behind)arms.R=armDraw('R');arms.L=armDraw('L');
  x.restore();
  x.restore();
@@ -1528,11 +1528,12 @@ stage.addEventListener('pointerdown',e=>{stage.focus();if(play&&!play.vo)return;
   const sc0=Math.hypot(M0.a,M0.b),w0=toW(e),wl=HND.mir?[-w0[0],w0[1]]:w0,un=p=>HND.mir?[-p[0],p[1]]:p;
   if(HND.neckL){const q=M0.transformPoint(new DOMPoint(HND.neckL[0],HND.neckL[1]));if(Math.hypot(q.x-cx0,q.y-cy0)<22){ik='lean';HG={a0:Math.atan2(wl[0],-wl[1]),l0:POSE.lean||0};stage.setPointerCapture(e.pointerId);return}}
   if(HND.head){const q=M0.transformPoint(new DOMPoint(HND.head[0],HND.head[1]));if(Math.hypot(q.x-cx0,q.y-cy0)<HND.headR*sc0*.9){const nl=un(HND.neckL),v=[wl[0]-nl[0],wl[1]-nl[1]];
-   ik='head';HG={a0:Math.atan2(v[0],-v[1]),t0:POSE.headTilt||0,d0:Math.hypot(...v),p0:+$('pitchS').value};stage.setPointerCapture(e.pointerId);return}}}
+   const dc=Math.hypot(q.x-cx0,q.y-cy0)<HND.headR*sc0*.55;ik=dc?'hturn':'head';HG={a0:Math.atan2(v[0],-v[1]),t0:POSE.headTilt||0,d0:Math.hypot(...v),p0:+$('pitchS').value,y0:POSE.headYaw||0,sx:e.clientX,sy:e.clientY,hr:HND.headR*sc0};stage.setPointerCapture(e.pointerId);return}}}
  const s=S()*400;if(Math.abs((p.x-pos.x)*SW)<s*.6&&(pos.y-p.y)*SH>0&&(pos.y-p.y)*SH<s*2.2){grab={dx:p.x-pos.x,dy:p.y-pos.y,lx:p.x,pa:((angT%360)+540)%360-180};stage.setPointerCapture(e.pointerId)}});
 stage.addEventListener('pointermove',e=>{const p=sp(e);look=p;
  if(ik&&HND){let w=toW(e);if(HND.mir)w=[-w[0],w[1]];const cl=(v,m)=>Math.max(-m,Math.min(m,v));
   if(ik==='lean'){POSE.lean=cl(HG.l0+Math.atan2(w[0],-w[1])-HG.a0,.7);return}
+  if(ik==='hturn'){POSE.headYaw=cl(HG.y0+(e.clientX-HG.sx)/HG.hr*45,80);$('pitchS').value=Math.round(cl(HG.p0+(e.clientY-HG.sy)/HG.hr*25,20));return}
   if(ik==='head'){const nl=HND.mir?[-HND.neckL[0],HND.neckL[1]]:HND.neckL,v=[w[0]-nl[0],w[1]-nl[1]];POSE.headTilt=cl(HG.t0+Math.atan2(v[0],-v[1])-HG.a0,.6);
    $('pitchS').value=Math.round(cl(HG.p0-(Math.hypot(...v)-HG.d0)/HND.headR*25,20));return}
   if(ik.startsWith('hand'))w=R2(w,-(HND.lean||0));const kind=ik.startsWith('hand')?'arm':'leg',sd=ik.slice(-1),base=HND.J[(kind==='arm'?'shoulder':'hip')+sd];POSE[kind+sd]=ikToPose(kind,sd,HND.t,base,w,POSE[kind+sd]);selLimb(kind+sd);return}
@@ -1624,8 +1625,8 @@ $('edCopy').onclick=()=>{const tk={...clone(ED),id:'take_'+Date.now().toString(3
 // mouth driver: a queue of shapes for your voice, a timed track for spoken lines
 let Q=[],qEnd=0,curV='rest',tts={on:false,seq:[],ms:0,at:0};
 const BAB=['ba','la','mo','tee','yo','wah','fi','do','nu','sha','ree'];
-const packPose=P=>[...P.armL,...P.armR,...P.legL,...P.legR,...P.handL,...P.handR,P.pitch||0,P.wristL||0,P.wristR||0,P.headTilt||0,P.lean||0].map(v=>Math.round(v*100)/100);
-const unpackPose=a=>a.length<26?null:({armL:a.slice(0,4),armR:a.slice(4,8),legL:a.slice(8,12),legR:a.slice(12,16),handL:a.slice(16,21),handR:a.slice(21,26),pitch:a[26]||0,wristL:a[27]||0,wristR:a[28]||0,headTilt:a[29]||0,lean:a[30]||0});
+const packPose=P=>[...P.armL,...P.armR,...P.legL,...P.legR,...P.handL,...P.handR,P.pitch||0,P.wristL||0,P.wristR||0,P.headTilt||0,P.lean||0,P.headYaw||0].map(v=>Math.round(v*100)/100);
+const unpackPose=a=>a.length<26?null:({armL:a.slice(0,4),armR:a.slice(4,8),legL:a.slice(8,12),legR:a.slice(12,16),handL:a.slice(16,21),handR:a.slice(21,26),pitch:a[26]||0,wristL:a[27]||0,wristR:a[28]||0,headTilt:a[29]||0,lean:a[30]||0,headYaw:a[31]||0});
 let EP=restPose();
 function frame(t){
  if(play){if(play.ed){if(play.run){play.el=t-play.t0;if(play.el>=play.tk.dur){play.el=play.tk.dur;play.run=false;edUI()}$('edS').value=play.el;edTime()}play.i=0}const F=play.tk.f,el=play.ed?play.el:t-play.t0;while(play.i<F.length-1&&F[play.i+1][0]<=el)play.i++;const f=F[play.i];
@@ -1657,7 +1658,7 @@ function frame(t){
  const armW=(P,Rr,d)=>{const k=relax(P,Rr)*A;return[P[0],P[1]+d*.38*k,P[2],P[3]+d*.38*k+.25*k]};
  const legW=(P,Rr,d,ph)=>{const th=.42*d,kn=Math.max(0,Math.cos(ph))*.8,W=[Rr[0],th,Rr[2],th-kn];return P.map((v,i)=>v+(W[i]-v)*A)};
  EP={armL:armW(P0.armL,R0.armL,-sw),armR:armW(P0.armR,R0.armR,sw),legL:legW(P0.legL,R0.legL,sw,walkPh),legR:legW(P0.legR,R0.legR,-sw,walkPh+Math.PI),
-  handL:P0.handL,handR:P0.handR,wristL:P0.wristL||0,wristR:P0.wristR||0,headTilt:nod*2+sway*.5+(P0.headTilt||0),lean:P0.lean||0,pitch:play&&!play.vo&&P0.pitch!==undefined?P0.pitch:+$('pitchS').value};
+  handL:P0.handL,handR:P0.handR,wristL:P0.wristL||0,wristR:P0.wristR||0,headTilt:nod*2+sway*.5+(P0.headTilt||0),headYaw:P0.headYaw||0,lean:P0.lean||0,pitch:play&&!play.vo&&P0.pitch!==undefined?P0.pitch:+$('pitchS').value};
  const s=S(),cx=pos.x*SW,cy=pos.y*SH,feet=HND?HND.feetY:360;
  sx.fillStyle='#0003';sx.beginPath();sx.ellipse(cx,cy,130*s*(1+bob/60),14*s,0,0,7);sx.fill();
  sx.save();sx.translate(cx,cy+bob*s*.5);sx.rotate(sway*.25+lean*.5);sx.scale(s*(1-breathe*.3),s*(1+breathe*.4));sx.translate(0,-feet);{const T=sx.getTransform();M0=new DOMMatrix([T.a/K,T.b/K,T.c/K,T.d/K,T.e/K,T.f/K])}
