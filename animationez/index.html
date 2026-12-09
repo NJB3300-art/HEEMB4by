@@ -150,6 +150,8 @@ select option{background:#1b1838;color:#f6f4ff}
  background:rgba(20,18,45,.72);border:1px solid rgba(255,255,255,.25);color:#f6f4ff;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);font-size:14px;font-weight:700;z-index:3}
 .hairctl[hidden]{display:none}
 .hairctl label{display:flex;align-items:center;gap:6px;flex:1 1 150px}.hairctl input[type=range]{flex:1;min-width:80px}.hairctl button{min-height:34px;padding:4px 10px;font-size:13px}
+.ur{display:flex;justify-content:flex-end;gap:8px;max-width:640px;margin:0 auto 8px}
+.ur button{min-width:52px;min-height:44px;padding:0 12px;font-size:26px;line-height:1;border-radius:14px}.ur button:disabled{opacity:.4}
 </style>
 
 <canvas class="sky" id="sky" aria-hidden="true"></canvas>
@@ -198,7 +200,7 @@ select option{background:#1b1838;color:#f6f4ff}
     <div class="seg parts sub" id="subHead" role="group" aria-label="Head part"><button id="v_front" aria-pressed="true">Head</button><button id="v_hair3" aria-pressed="false">Hair</button><button id="v_face" aria-pressed="false" hidden>Skin</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Top</button></div>
     <div class="seg parts sub" id="subFace" role="group" aria-label="Face part" hidden><button id="v_eye" aria-pressed="false">Eyes</button><button id="v_pupil" aria-pressed="false">Pupils</button><button id="v_nose" aria-pressed="false">Nose</button><button id="v_mouth" aria-pressed="false">Mouth</button></div>
     <p class="hint" id="hint"></p>
-    <div class="row"><div class="seg" role="group" aria-label="Tool" id="tools"></div><button id="undo">Undo</button><button id="mirB" aria-pressed="true">Mirror: on</button></div>
+    <div class="row"><div class="seg" role="group" aria-label="Tool" id="tools"></div><button id="mirB" aria-pressed="true">Mirror: on</button></div>
     <div class="row"><button id="reset" class="big">Sample this part</button><button id="sampleAll" class="big bodyonly">Sample character</button></div>
     <div class="row" id="pal"></div>
     <div id="cwBox" aria-label="Colour wheel"></div>
@@ -210,7 +212,7 @@ select option{background:#1b1838;color:#f6f4ff}
     <div class="row sub" id="txtrow" hidden><input id="txtin" placeholder="Type text, then tap the paper" maxlength="80"><select id="txtf" aria-label="Font"><option value="'Baloo 2'">Bubbly</option><option value="Nunito">Clean</option><option value="Georgia,serif">Serif</option><option value="'Comic Sans MS',cursive">Comic</option></select></div>
     <div class="row sub" id="sprow" hidden><div class="seg" id="spm"><button data-m="warp" aria-pressed="true">Warp</button><button data-m="shrink" aria-pressed="false">Shrink</button><button data-m="swirl" aria-pressed="false">Swirl</button></div></div>
     <div class="row sub" id="selrow" hidden><label>Scale <input type="range" id="fS" min="0.2" max="3" step="0.02" value="1"></label><label>Rotate <input type="range" id="fR" min="-180" max="180" value="0"></label><button id="fFlip">Flip</button><button id="fDel">Delete</button><button id="fDone" class="on">Done</button></div>
-    <div id="paperWrap"><div class="paper blank" id="paper"><canvas id="pc"></canvas><div class="mline" id="mline"></div><div class="hline" id="hline"></div><div class="guide" id="guide"></div></div><div class="hairctl" id="hairRow" hidden><label>Turn <input type="range" id="hairTurn" min="-180" max="180" step="1" value="0"></label><span id="hairTV" class="note">0°</span><label>Up / down <input type="range" id="hairTilt" min="0" max="90" step="1" value="0"></label><span id="hairPV" class="note">0°</span><button id="hairUndo">Undo hair</button><button id="hairClear">Clear hair</button></div></div>
+    <div id="paperWrap"><div class="ur" role="group" aria-label="Undo and redo"><button id="undo" aria-label="Undo" title="Undo">↶</button><button id="redo" aria-label="Redo" title="Redo">↷</button></div><div class="paper blank" id="paper"><canvas id="pc"></canvas><div class="mline" id="mline"></div><div class="hline" id="hline"></div><div class="guide" id="guide"></div></div><div class="hairctl" id="hairRow" hidden><label>Turn <input type="range" id="hairTurn" min="-180" max="180" step="1" value="0"></label><span id="hairTV" class="note">0°</span><label>Up / down <input type="range" id="hairTilt" min="0" max="90" step="1" value="0"></label><span id="hairPV" class="note">0°</span><button id="hairClear">Clear hair</button></div></div>
     <canvas id="vstrip" hidden style="width:100%;height:84px;color:var(--ink)" aria-label="Your mouth in each shape"></canvas>
     <details class="more"><summary>More tools &amp; options</summary>
       <div class="row"><div class="seg" role="group" aria-label="More tools" id="tools2"></div></div>
@@ -1360,7 +1362,9 @@ const mirFns=()=>{const W=VW(view),H=VH(view),lr=p=>[W-p[0],p[1]],ud=p=>[p[0],H-
 function drawOpts(){$('mirB').setAttribute('aria-pressed',MIRROR!=='off');$('mirB').textContent=MNAME[MIRROR];$('gridB').setAttribute('aria-pressed',GRID);$('gridB').textContent='Grid: '+(GRID?'on':'off');
  paper.classList.toggle('blank',!GRID);$('mline').hidden=!(MIRROR==='lr'||MIRROR==='both');$('hline').hidden=!(MIRROR==='ud'||MIRROR==='both');try{localStorage.setItem('animEZ-draw2',JSON.stringify({m:MIRROR,g:GRID}))}catch(e){}}
 $('mirB').onclick=()=>{MIRROR=MIRROR==='off'?'lr':'off';drawOpts()};$('gridB').onclick=()=>{GRID=!GRID;drawOpts()};drawOpts();
-const UNDO={};const snap=()=>{const u=UNDO[view]=UNDO[view]||[];u.push(JSON.stringify({s:D[view].strokes,l:D[view].layers||null,a:D[view].al||null}));if(u.length>40)u.shift()};
+const UNDO={},REDO={};const stateOf=()=>JSON.stringify({s:D[view].strokes,l:D[view].layers||null,a:D[view].al||null});
+const snap=()=>{const u=UNDO[view]=UNDO[view]||[];u.push(stateOf());if(u.length>40)u.shift();REDO[view]=[];setTimeout(urUI,0)};
+function urUI(){const h=view==='hair3';$('undo').disabled=h?!HUNDO.length:!(UNDO[view]&&UNDO[view].length);$('redo').disabled=h?!HREDO.length:!(REDO[view]&&REDO[view].length)}
 let flt=null,lasso=null,last=null,rast=false,adjOn=false;
 const WX=()=>AC().getContext('2d');
 const fstr=()=>`hue-rotate(${$('aH').value}deg) saturate(${$('aS').value}%) brightness(${$('aB').value}%) contrast(${$('aC').value}%) blur(${$('aBl').value}px) invert(${$('aI').checked?1:0})`;
@@ -1534,7 +1538,7 @@ function drawStrip(){const c=$('vstrip'),r=c.getBoundingClientRect();if(!r.width
   x.fillStyle=getComputedStyle(c).color;x.font='800 13px Nunito,sans-serif';x.textAlign='center';x.fillText(LBL[v],cw*i+cw/2,r.height-6)})}
 const rigKey=v=>({face:'head',hback:'head',ear:'head',htop:'head',torso:'torso',torsoS:'torso',torsoB:'torso',handS:'hand',arm:'arm',hand:'hand',leg:'leg',foot:'foot',footS:'foot',front:'head',side:'head',q:'head',qb:'head',back:'head'})[v];
 $('rigS').oninput=e=>{const rk=rigKey(view);if(rk){D.rig[rk]=+e.target.value;drawTurn()}};$('rigS').onchange=()=>save();
-function setView(v){if(flt)placeFloat();lasso=null;view=v;$('v_hair3').setAttribute('aria-pressed',v==='hair3');$('hairRow').hidden=v!=='hair3';paper.classList.toggle('hairmode',v==='hair3');setTimeout(drawLayers,0);if(typeof groupUI==='function')setTimeout(groupUI,0);for(const n of VIEWS)$('v_'+n).setAttribute('aria-pressed',n===v);paper.classList.toggle('wide',v==='bg');paper.classList.toggle('tall',BODY.includes(v));
+function setView(v){if(flt)placeFloat();lasso=null;view=v;setTimeout(()=>{if(typeof urUI==='function')urUI()},0);$('v_hair3').setAttribute('aria-pressed',v==='hair3');$('hairRow').hidden=v!=='hair3';paper.classList.toggle('hairmode',v==='hair3');setTimeout(drawLayers,0);if(typeof groupUI==='function')setTimeout(groupUI,0);for(const n of VIEWS)$('v_'+n).setAttribute('aria-pressed',n===v);paper.classList.toggle('wide',v==='bg');paper.classList.toggle('tall',BODY.includes(v));
  $('guide').hidden=true;$('regen').hidden=true;{const rk=rigKey(v);$('rigL').hidden=!rk;if(rk)$('rigS').value=D.rig[rk]}$('guide').style.top=v==='mouth'?'50%':(D.front.eyes[0]?D.front.eyes[0][1]/VH(v)*100:24)+'%';$('vstrip').hidden=v!=='mouth';
  if(tool==='anchor'&&!(['front','side','q'].includes(v)||PARTS.includes(v)))setTool('pen');sel=null;updHint();sizeCanvas(pc);drawPaper()}
 for(const n of VIEWS)$('v_'+n).onclick=()=>setView(n);
@@ -1568,20 +1572,24 @@ paper.addEventListener('pointerdown',e=>{if(e.target.closest&&e.target.closest('
  if(tool==='eraser'){hairErase(p);return}const st={c:color,s:+$('size').value,p:[hair3D(p)]};HLIVE=[st];if(MIRROR!=='off')HLIVE.push({c:st.c,s:st.s,p:[[-st.p[0][0],st.p[0][1],st.p[0][2]]]});drawPaper()},true);
 paper.addEventListener('pointermove',e=>{if(e.target.closest&&e.target.closest('#hairRow')){e.stopImmediatePropagation();return}if(view!=='hair3')return;e.stopImmediatePropagation();const p=hairPt(e);if(e.buttons&&tool==='eraser'){hairErase(p);return}if(!HLIVE)return;const q=hair3D(p),l=HLIVE[0].p[HLIVE[0].p.length-1];
  if(Math.hypot(q[0]-l[0],q[1]-l[1],q[2]-l[2])<.02)return;HLIVE[0].p.push(q);if(HLIVE[1])HLIVE[1].p.push([-q[0],q[1],q[2]]);drawPaper()},true);
-const hairUp=e=>{if(e.target.closest&&e.target.closest('#hairRow'))return;if(view!=='hair3')return;e.stopImmediatePropagation();if(!HLIVE)return;HUNDO.push(JSON.stringify(D.hair3.strokes));D.hair3.strokes.push(...HLIVE);HLIVE=null;save('hair3');drawPaper()};
+const hairUp=e=>{if(e.target.closest&&e.target.closest('#hairRow'))return;if(view!=='hair3')return;e.stopImmediatePropagation();if(!HLIVE)return;HUNDO.push(JSON.stringify(D.hair3.strokes));HREDO.length=0;D.hair3.strokes.push(...HLIVE);setTimeout(urUI,0);HLIVE=null;save('hair3');drawPaper()};
 paper.addEventListener('pointerup',hairUp,true);paper.addEventListener('pointercancel',hairUp,true);
-const HUNDO=[];
-function hairErase(p){const q=hair3D(p),r=+$('size').value/120+.04,n=D.hair3.strokes.length;const keep=D.hair3.strokes.filter(k=>!k.p.some(P=>Math.hypot(P[0]-q[0],P[1]-q[1],P[2]-q[2])<r));if(keep.length!==n){HUNDO.push(JSON.stringify(D.hair3.strokes));D.hair3.strokes=keep;save('hair3');drawPaper()}}
+const HUNDO=[],HREDO=[];
+function hairErase(p){const q=hair3D(p),r=+$('size').value/120+.04,n=D.hair3.strokes.length;const keep=D.hair3.strokes.filter(k=>!k.p.some(P=>Math.hypot(P[0]-q[0],P[1]-q[1],P[2]-q[2])<r));if(keep.length!==n){HUNDO.push(JSON.stringify(D.hair3.strokes));HREDO.length=0;setTimeout(urUI,0);D.hair3.strokes=keep;save('hair3');drawPaper()}}
 $('hairTurn').addEventListener('input',e=>{HA=+e.target.value;$('hairTV').textContent=HA+'°';drawPaper()});
 $('hairTilt').addEventListener('input',e=>{HT=+e.target.value;$('hairPV').textContent=HT===90?'Top':HT+'°';drawPaper()});
-$('hairUndo').onclick=()=>{const u=HUNDO.pop();if(u){D.hair3.strokes=JSON.parse(u);save('hair3');drawPaper()}};
-let armHC=0;$('hairClear').onclick=e=>{if(Date.now()-armHC>2500){armHC=Date.now();e.target.textContent='Tap again to clear';setTimeout(()=>e.target.textContent='Clear hair',2500);return}armHC=0;e.target.textContent='Clear hair';HUNDO.push(JSON.stringify(D.hair3.strokes));D.hair3.strokes=[];save('hair3');drawPaper()};
+
+let armHC=0;$('hairClear').onclick=e=>{if(Date.now()-armHC>2500){armHC=Date.now();e.target.textContent='Tap again to clear';setTimeout(()=>e.target.textContent='Clear hair',2500);return}armHC=0;e.target.textContent='Clear hair';HUNDO.push(JSON.stringify(D.hair3.strokes));HREDO.length=0;setTimeout(urUI,0);D.hair3.strokes=[];save('hair3');drawPaper()};
 // Head (shape, skin, ears, top) and Face (eyes, pupils, nose, mouth) each open their own small row; the parts underneath are unchanged
 const GRP={head:['front','hair3','face','ear','htop','hback'],face:['eye','pupil','nose','mouth']},gLast={head:'front',face:'eye'};
 function groupUI(){for(const g in GRP){const on=GRP[g].includes(view);if(on)gLast[g]=view;$('g_'+g).setAttribute('aria-pressed',on);$(g==='head'?'subHead':'subFace').hidden=!on}}
 $('g_head').onclick=()=>setView(gLast.head);$('g_face').onclick=()=>setView(gLast.face);
 $('eyes').value=D.eyeSize;$('eyes').oninput=e=>{D.eyeSize=+e.target.value;save();drawPaper();drawTurn()};
-$('undo').onclick=()=>{const u=UNDO[view];if(!u||!u.length)return;flt=null;$('selrow').hidden=true;{const o=JSON.parse(u.pop());if(Array.isArray(o))D[view].strokes=o;else{D[view].strokes=o.s;if(o.l)D[view].layers=o.l;else delete D[view].layers;D[view].al=o.a}}sel=null;drawLayers();bake(view);rebuild(view);save(view);drawPaper()};
+const putState=js=>{const o=JSON.parse(js);if(Array.isArray(o))D[view].strokes=o;else{D[view].strokes=o.s;if(o.l)D[view].layers=o.l;else delete D[view].layers;D[view].al=o.a}};
+$('redo').onclick=()=>{if(view==='hair3'){const r=HREDO.pop();if(r){HUNDO.push(JSON.stringify(D.hair3.strokes));D.hair3.strokes=JSON.parse(r);save('hair3');drawPaper()}urUI();return}
+ const r=REDO[view];if(!r||!r.length)return;flt=null;$('selrow').hidden=true;(UNDO[view]=UNDO[view]||[]).push(stateOf());putState(r.pop());sel=null;drawLayers();bake(view);rebuild(view);save(view);drawPaper();urUI()};
+$('undo').onclick=()=>{if(view==='hair3'){const u=HUNDO.pop();if(u){HREDO.push(JSON.stringify(D.hair3.strokes));D.hair3.strokes=JSON.parse(u);save('hair3');drawPaper()}urUI();return}
+ const u=UNDO[view];if(!u||!u.length)return;flt=null;$('selrow').hidden=true;(REDO[view]=REDO[view]||[]).push(stateOf());{const o=JSON.parse(u.pop());if(Array.isArray(o))D[view].strokes=o;else{D[view].strokes=o.s;if(o.l)D[view].layers=o.l;else delete D[view].layers;D[view].al=o.a}}sel=null;drawLayers();bake(view);rebuild(view);save(view);drawPaper();urUI()};
 let armed=0;$('clear').onclick=e=>{if(Date.now()-armed<2500){if(flt){flt=null;$('selrow').hidden=true}snap();D[view].strokes=[];bake(view);rebuild(view);save(view);drawPaper();e.target.textContent='Clear view';armed=0}else{armed=Date.now();e.target.textContent='Tap again to clear';setTimeout(()=>e.target.textContent='Clear view',2500)}};
 const CHAR=['front','face','hback','ear','htop','eye','pupil','nose','mouth','torso','torsoS','torsoB','arm','hand','leg','foot','footS'];let armedB=0;
 $('blankAll').onclick=e=>{if(Date.now()-armedB<2500){for(const v of CHAR){D[v].strokes=[];bake(v);save(v)}rebuild();sliceAll();drawPaper();e.target.textContent='New blank character';armedB=0;
@@ -1635,7 +1643,7 @@ stage.addEventListener('pointermove',e=>{const p=sp(e);look=p;
   if(ik.startsWith('hand'))w=R2(w,-(HND.lean||0));const kind=ik.startsWith('hand')?'arm':'leg',sd=ik.slice(-1),base=HND.J[(kind==='arm'?'shoulder':'hip')+sd];POSE[kind+sd]=ikToPose(kind,sd,HND.t,base,w,POSE[kind+sd]);selLimb(kind+sd);return}
  if(grab&&!(play&&play.vo)){pos={x:Math.max(0,Math.min(1,p.x-grab.dx)),y:Math.max(.2,Math.min(1,p.y-grab.dy))}}});
 const endGrab=()=>{grab=null;ik=null};stage.addEventListener('pointerup',endGrab);stage.addEventListener('pointercancel',endGrab);
-addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(document.activeElement===stage&&e.key.startsWith('Arrow')){if(!Object.keys(keys).length)kpa=((angT%360)+540)%360-180;keys[e.key]=1;e.preventDefault()}});
+addEventListener('keydown',e=>{if(document.body.classList.contains('drawing')&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&e.target.tagName!=='INPUT'){e.preventDefault();$(e.shiftKey?'redo':'undo').click();return}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'&&document.body.classList.contains('drawing')){e.preventDefault();$('redo').click();return}if(e.target.tagName==='INPUT')return;if(document.activeElement===stage&&e.key.startsWith('Arrow')){if(!Object.keys(keys).length)kpa=((angT%360)+540)%360-180;keys[e.key]=1;e.preventDefault()}});
 addEventListener('keyup',e=>{if(keys[e.key]){delete keys[e.key];}});
 
 // captions are painted on the canvas so they end up in exported video
