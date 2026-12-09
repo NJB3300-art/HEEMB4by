@@ -925,6 +925,11 @@ const SAMPLE={
 SAMPLE.bg={eyes:[],mouth:null,strokes:[]};
 const RIG0={head:.62,torso:.8,arm:.8,hand:.3,leg:.95,foot:.55};
 const clone=o=>JSON.parse(JSON.stringify(o));
+const HEADP=['front','face','hback','eye','nose','mouth'],EXAMPLE={};for(const v of HEADP)EXAMPLE[v]=clone(SAMPLE[v]);
+SAMPLE.front.strokes=[{c:SK,s:254,p:[[200,206]]},{c:'#1b1b1b',s:5,p:circ(200,206,127,0,360,64)}];for(const v of ['face','hback','eye','nose','mouth'])SAMPLE[v].strokes=[];
+const EXV=v=>EXAMPLE[v]||SAMPLE[v];
+function blankHead(k){let ch=[];try{if(localStorage.getItem('animEZ-blankHead'+k))return ch}catch(e){}for(const v of HEADP){const st=D[v]&&D[v].strokes;if(st&&st.length&&JSON.stringify(st)===JSON.stringify(EXAMPLE[v].strokes)){D[v].strokes=[];ch.push(v)}}return ch}
+const blankDone=k=>{try{localStorage.setItem('animEZ-blankHead'+k,'1')}catch(e){}};
 let D;try{D=JSON.parse(localStorage.getItem('doodle-puppet-v6'))}catch(e){}
 if(!D||!D.front)D={eyeSize:1,...clone(SAMPLE)};for(const v of VIEWS)if(!D[v])D[v]=clone(SAMPLE[v]);if(!('nose' in D.front))D.front.nose=[200,228];D.rig=Object.assign({},RIG0,D.rig||{});
 const CHARV=['front','face','hback','ear','htop','eye','nose','mouth','torso','torsoS','torsoB','arm','hand','leg','foot','footS'];
@@ -939,6 +944,7 @@ for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if
 if(D.bg&&!D.bg.blank0){if(D.bg.strokes.length===7&&D.bg.strokes[0].c==='#8fd3ff')D.bg.strokes=[];D.bg.blank0=1}
 if(D.torso&&!D.torso.pk){if(D.torso.strokes.length===8)D.torso.strokes.push(...clone(SAMPLE.torso.strokes.slice(8)));D.torso.pk=1}
 if(D.hand)D.hand.strokes=D.hand.strokes.filter(k=>k.c!=='#ffe3d3'&&k.c!=='#dd9772');
+if(blankHead('').length)try{localStorage.setItem('doodle-puppet-v6',JSON.stringify(D))}catch(e){}blankDone('');
 let DB=null,UID=null;const dirty=new Set();let saveT;
 function save(v){try{localStorage.setItem('doodle-puppet-v6',JSON.stringify(D))}catch(e){}if(v)dirty.add(v);clearTimeout(saveT);saveT=setTimeout(flush,900)}
 function flush(){if(!DB)return;for(const v of dirty)DB.collection('data/users/'+UID).doc('v6view_'+v).set({json:JSON.stringify(D[v])}).catch(()=>{});
@@ -967,7 +973,7 @@ function faceComposite(x,cur){const drawn=v=>D[v]&&D[v].strokes.length>0;
 function dotGuide(x,kind,cx,cy,kx){x.save();x.setLineDash([3,4]);x.strokeStyle='#8b93a7';x.lineWidth=2;x.beginPath();
  if(kind==='eye'){const r=14*D.eyeSize;x.ellipse(cx,cy,r*kx,r*1.15,0,0,7)}else if(kind==='mouth'){x.moveTo(cx-24*kx,cy-3);x.quadraticCurveTo(cx,cy+12,cx+24*kx,cy-3)}else{x.moveTo(cx+2,cy-18);x.lineTo(cx-7*kx,cy+5);x.lineTo(cx+6*kx,cy+7)}
  x.stroke();x.restore()}
-function guideFor(v,col){const key=v+(col||'');if(GUIDE[key])return GUIDE[key];const rgb=col||[139,147,167];const S=SAMPLE[v==='bg'?'bgSample':v];if(!S||!S.strokes||!S.strokes.length)return null;const W=VW(v)*2,H=VH(v)*2,t=document.createElement('canvas');t.width=W;t.height=H;
+function guideFor(v,col){const key=v+(col||'');if(GUIDE[key])return GUIDE[key];const rgb=col||[139,147,167];const S=v==='bg'?SAMPLE.bgSample:EXV(v);if(!S||!S.strokes||!S.strokes.length)return null;const W=VW(v)*2,H=VH(v)*2,t=document.createElement('canvas');t.width=W;t.height=H;
  const x=t.getContext('2d');x.setTransform(2,0,0,2,0,0);x.lineCap=x.lineJoin='round';
  for(const s of S.strokes){x.strokeStyle=x.fillStyle=s.c;x.lineWidth=s.s;if(s.p.length===1){x.beginPath();x.arc(s.p[0][0],s.p[0][1],s.s/2,0,7);x.fill()}else{x.beginPath();x.moveTo(...s.p[0]);for(const q of s.p.slice(1))x.lineTo(...q);x.stroke()}}
  const d=x.getImageData(0,0,W,H).data,g=document.createElement('canvas');g.width=W;g.height=H;const gx=g.getContext('2d'),o=gx.createImageData(W,H),od=o.data;
@@ -1508,8 +1514,8 @@ const CHAR=['front','face','hback','ear','htop','eye','pupil','nose','mouth','to
 $('blankAll').onclick=e=>{if(Date.now()-armedB<2500){for(const v of CHAR){D[v].strokes=[];bake(v);save(v)}rebuild();sliceAll();drawPaper();e.target.textContent='New blank character';armedB=0;
   $('hint').textContent='Blank character: draw each part on its tab (Head shape, Face, Torso, Arm, Hand, Leg, Foot side…). Joints stay where they were. Tap Sample on any tab to bring that part of the example back.'}
  else{armedB=Date.now();e.target.textContent='Tap again: clears every character drawing';setTimeout(()=>e.target.textContent='New blank character',2500)}};
-$('sampleAll').onclick=()=>{for(const v of CHAR){D[v]=clone(SAMPLE[v]);bake(v);save(v)}rebuild();sliceAll();drawPaper()};
-$('reset').onclick=()=>{if(view==='bg'){snap();D.bg=clone(SAMPLE.bgSample);bake('bg');save('bg');drawPaper();return}if(flt){flt=null;$('selrow').hidden=true}snap();D[view]=clone(SAMPLE[view]);bake(view);rebuild(view);save(view);drawPaper()};
+$('sampleAll').onclick=()=>{for(const v of CHAR){D[v]=clone(EXV(v));bake(v);save(v)}rebuild();sliceAll();drawPaper()};
+$('reset').onclick=()=>{if(view==='bg'){snap();D.bg=clone(SAMPLE.bgSample);bake('bg');save('bg');drawPaper();return}if(flt){flt=null;$('selrow').hidden=true}snap();D[view]=clone(EXV(view));bake(view);rebuild(view);save(view);drawPaper()};
 
 // turnaround sheet
 const ANG=[0,45,90,135,180,-135,-90,-45],NM=['Front','¾ right','Right','¾ back R','Back','¾ back L','Left','¾ left'],DRAWN={0:1,90:1};
@@ -1729,7 +1735,7 @@ mic.onclick=async()=>{if(LV){liveOff();micUI();$('micmsg').textContent='';return
  try{const snap=await db.collection('data/users/'+uid).get();const got={};const tk=[];for(const doc of snap.docs){const v=doc.data();const id=doc.id;if(!v)continue;
    if(id&&id.startsWith('v6view_')&&v.json)got[id.slice(7)]=JSON.parse(v.json);else if(id==='v6meta'){D.blankStart=v.blankStart||0;if(v.eyeSize)D.eyeSize=v.eyeSize;if(v.rig)D.rig=Object.assign({},RIG0,v.rig)}else if(id&&id.startsWith('take_')&&v.json)tk.push(JSON.parse(v.json))}
   DB=db;UID=uid;
-  if(Object.keys(got).length){for(const v in got)if(D[v])D[v]=got[v];if(splitHead()){dirty.add('front');dirty.add('face')}if(noBun())dirty.add('htop');for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if(k.c===SK&&k.s===206&&k.p&&k.p.length===2&&k.p[0][1]===248){k.s=194;k.p=[[200,236]];dirty.add(v)}});if(blankStart())CHARV.forEach(v=>dirty.add(v));for(const v of VIEWS)bake(v);rebuild();drawPaper();$('eyes').value=D.eyeSize}else{VIEWS.forEach(v=>dirty.add(v));flush()}
+  if(Object.keys(got).length){for(const v in got)if(D[v])D[v]=got[v];if(splitHead()){dirty.add('front');dirty.add('face')}if(noBun())dirty.add('htop');for(const v of blankHead('db'))dirty.add(v);blankDone('db');for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if(k.c===SK&&k.s===206&&k.p&&k.p.length===2&&k.p[0][1]===248){k.s=194;k.p=[[200,236]];dirty.add(v)}});if(blankStart())CHARV.forEach(v=>dirty.add(v));for(const v of VIEWS)bake(v);rebuild();drawPaper();$('eyes').value=D.eyeSize}else{VIEWS.forEach(v=>dirty.add(v));flush()}
   const known=new Set(tk.map(t=>t.id));for(const t of TAKES)if(!known.has(t.id)){tk.push(t);storeTake(t)}
   TAKES=tk.sort((a,b)=>b.created-a.created);drawTakes()}catch(e){}})();
 }
