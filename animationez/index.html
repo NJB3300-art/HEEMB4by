@@ -1358,9 +1358,10 @@ const alabel=(V,p)=>{if(p===V.mouth)return'mouth';if(p===V.nose)return'nose';for
 // drawing options: mirror (draw on one side, it appears on the other) and blank paper vs grid; remembered per browser
 let MIRROR='lr',GRID=false;try{const o=JSON.parse(localStorage.getItem('animEZ-draw2')||'{}');if(o.m==='off')MIRROR='off';if(o.g)GRID=true}catch(e){}
 const MNAME={off:'Mirror: off',lr:'Mirror: on'};
-const mirFns=()=>{const W=VW(view),H=VH(view),lr=p=>[W-p[0],p[1]],ud=p=>[p[0],H-p[1]];return MIRROR==='lr'?[lr]:MIRROR==='ud'?[ud]:MIRROR==='both'?[lr,ud,p=>ud(lr(p))]:[]};
-function drawOpts(){$('mirB').setAttribute('aria-pressed',MIRROR!=='off');$('mirB').textContent=MNAME[MIRROR];$('gridB').setAttribute('aria-pressed',GRID);$('gridB').textContent='Grid: '+(GRID?'on':'off');
- paper.classList.toggle('blank',!GRID);$('mline').hidden=!(MIRROR==='lr'||MIRROR==='both');$('hline').hidden=!(MIRROR==='ud'||MIRROR==='both');try{localStorage.setItem('animEZ-draw2',JSON.stringify({m:MIRROR,g:GRID}))}catch(e){}}
+const ONE_SIDE=['eye','pupil','ear'];
+const mirFns=()=>{if(ONE_SIDE.includes(view))return[];const W=VW(view),H=VH(view),lr=p=>[W-p[0],p[1]],ud=p=>[p[0],H-p[1]];return MIRROR==='lr'?[lr]:MIRROR==='ud'?[ud]:MIRROR==='both'?[lr,ud,p=>ud(lr(p))]:[]};
+function drawOpts(){const one=typeof view!=='undefined'&&ONE_SIDE.includes(view);$('mirB').disabled=one;$('mirB').setAttribute('aria-pressed',!one&&MIRROR!=='off');$('mirB').textContent=one?'Mirror: the other side copies it':MNAME[MIRROR];$('gridB').setAttribute('aria-pressed',GRID);$('gridB').textContent='Grid: '+(GRID?'on':'off');
+ paper.classList.toggle('blank',!GRID);$('mline').hidden=one||!(MIRROR==='lr'||MIRROR==='both');$('hline').hidden=!(MIRROR==='ud'||MIRROR==='both');try{localStorage.setItem('animEZ-draw2',JSON.stringify({m:MIRROR,g:GRID}))}catch(e){}}
 $('mirB').onclick=()=>{MIRROR=MIRROR==='off'?'lr':'off';drawOpts()};$('gridB').onclick=()=>{GRID=!GRID;drawOpts()};drawOpts();
 const UNDO={},REDO={};const stateOf=()=>JSON.stringify({s:D[view].strokes,l:D[view].layers||null,a:D[view].al||null});
 const snap=()=>{const u=UNDO[view]=UNDO[view]||[];u.push(stateOf());if(u.length>40)u.shift();REDO[view]=[];setTimeout(urUI,0)};
@@ -1482,7 +1483,7 @@ const HINTS={hair3:'Hair: draw hair round the head. Use Turn for the sides and b
  ear:'Head · Ears: draw one ear. The other one copies it.',
  htop:'Hair top: a bun, bow, hat or anything on top of the head.',
  mouth:'Mouth: draw a closed mouth on the line. It will move when the puppet talks.',
- eye:'Eyes: draw one eye without the black dot. The other eye copies it.',
+ eye:'Eyes: draw ONE eye, big, filling the page (no black dot). The other eye is copied to the other side of the face for you.',
  pupil:'Pupils: draw the pupil on the eye. It moves to look around, and the other eye copies it. Leave it blank to keep the plain dot.',
  nose:'Nose: draw the nose big in the middle.',
  torsoB:'Body back: the body from behind.',torsoS:'Body side: the body from the side, facing right.',
@@ -1538,7 +1539,7 @@ function drawStrip(){const c=$('vstrip'),r=c.getBoundingClientRect();if(!r.width
   x.fillStyle=getComputedStyle(c).color;x.font='800 13px Nunito,sans-serif';x.textAlign='center';x.fillText(LBL[v],cw*i+cw/2,r.height-6)})}
 const rigKey=v=>({face:'head',hback:'head',ear:'head',htop:'head',torso:'torso',torsoS:'torso',torsoB:'torso',handS:'hand',arm:'arm',hand:'hand',leg:'leg',foot:'foot',footS:'foot',front:'head',side:'head',q:'head',qb:'head',back:'head'})[v];
 $('rigS').oninput=e=>{const rk=rigKey(view);if(rk){D.rig[rk]=+e.target.value;drawTurn()}};$('rigS').onchange=()=>save();
-function setView(v){if(flt)placeFloat();lasso=null;view=v;setTimeout(()=>{if(typeof urUI==='function')urUI()},0);$('v_hair3').setAttribute('aria-pressed',v==='hair3');$('hairRow').hidden=v!=='hair3';paper.classList.toggle('hairmode',v==='hair3');setTimeout(drawLayers,0);if(typeof groupUI==='function')setTimeout(groupUI,0);for(const n of VIEWS)$('v_'+n).setAttribute('aria-pressed',n===v);paper.classList.toggle('wide',v==='bg');paper.classList.toggle('tall',BODY.includes(v));
+function setView(v){if(flt)placeFloat();lasso=null;view=v;setTimeout(drawOpts,0);setTimeout(()=>{if(typeof urUI==='function')urUI()},0);$('v_hair3').setAttribute('aria-pressed',v==='hair3');$('hairRow').hidden=v!=='hair3';paper.classList.toggle('hairmode',v==='hair3');setTimeout(drawLayers,0);if(typeof groupUI==='function')setTimeout(groupUI,0);for(const n of VIEWS)$('v_'+n).setAttribute('aria-pressed',n===v);paper.classList.toggle('wide',v==='bg');paper.classList.toggle('tall',BODY.includes(v));
  $('guide').hidden=true;$('regen').hidden=true;{const rk=rigKey(v);$('rigL').hidden=!rk;if(rk)$('rigS').value=D.rig[rk]}$('guide').style.top=v==='mouth'?'50%':(D.front.eyes[0]?D.front.eyes[0][1]/VH(v)*100:24)+'%';$('vstrip').hidden=v!=='mouth';
  if(tool==='anchor'&&!(['front','side','q'].includes(v)||PARTS.includes(v)))setTool('pen');sel=null;updHint();sizeCanvas(pc);drawPaper()}
 for(const n of VIEWS)$('v_'+n).onclick=()=>setView(n);
