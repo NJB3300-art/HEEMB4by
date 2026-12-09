@@ -185,9 +185,11 @@ select option{background:#1b1838;color:#f6f4ff}
   <section class="card drawui" id="drawUI" aria-label="Drawing">
     <div class="row between dtop"><button id="backPup">← Back to puppet</button><h2 id="drawT">Editor</h2></div>
     <div class="seg parts" id="partsRow" role="group" aria-label="Part">
-      <button id="v_front" aria-pressed="true">Head</button><button id="v_face" aria-pressed="false">Face</button><button id="v_eye" aria-pressed="false">Eyes</button><button id="v_pupil" aria-pressed="false">Pupils</button><button id="v_nose" aria-pressed="false">Nose</button><button id="v_mouth" aria-pressed="false">Mouth</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Hair top</button><button id="v_torso" aria-pressed="false">Body</button><button id="v_arm" aria-pressed="false">Arms</button><button id="v_hand" aria-pressed="false">Hands</button><button id="v_leg" aria-pressed="false">Legs</button><button id="v_footS" aria-pressed="false">Shoes</button><button id="v_bg" aria-pressed="false">Backdrop</button>
+      <button id="g_head" aria-pressed="true">Head</button><button id="g_face" aria-pressed="false">Face</button><button id="v_torso" aria-pressed="false">Body</button><button id="v_arm" aria-pressed="false">Arms</button><button id="v_hand" aria-pressed="false">Hands</button><button id="v_leg" aria-pressed="false">Legs</button><button id="v_footS" aria-pressed="false">Shoes</button><button id="v_bg" aria-pressed="false">Backdrop</button>
       <button id="v_q" hidden></button><button id="v_side" hidden></button><button id="v_qb" hidden></button><button id="v_back" hidden></button><button id="v_top" hidden></button><button id="v_handS" hidden></button>
     </div>
+    <div class="seg parts sub" id="subHead" role="group" aria-label="Head part"><button id="v_front" aria-pressed="true">Shape</button><button id="v_face" aria-pressed="false">Skin</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Top</button></div>
+    <div class="seg parts sub" id="subFace" role="group" aria-label="Face part" hidden><button id="v_eye" aria-pressed="false">Eyes</button><button id="v_pupil" aria-pressed="false">Pupils</button><button id="v_nose" aria-pressed="false">Nose</button><button id="v_mouth" aria-pressed="false">Mouth</button></div>
     <p class="hint" id="hint"></p>
     <div class="row"><div class="seg" role="group" aria-label="Tool" id="tools"></div><button id="undo">Undo</button><button id="mirB" aria-pressed="true">Mirror: on</button></div>
     <div class="row"><button id="reset" class="big">Sample this part</button><button id="sampleAll" class="big bodyonly">Sample character</button></div>
@@ -1447,10 +1449,10 @@ $('pal').innerHTML=PAL.map(c=>`<button class="sw" style="background:${c}" data-c
 const setColor=(c,fromWheel)=>{color=c;document.querySelectorAll('.sw').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===c));if(!fromWheel&&WHEEL)WHEEL.set(c);if(!fromWheel&&tool!=='pen'&&tool!=='fill'&&tool!=='text')setTool('pen')};
 $('pal').addEventListener('click',e=>{const b=e.target.closest('.sw');if(b)setColor(b.dataset.c)});
 $('pick').addEventListener('input',e=>setColor(e.target.value));
-const HINTS={front:'Head: draw the head shape in your hair colour, with its outline. This part stays still when the head turns.',
- face:'Face: draw the skin, fringe, eyebrows and cheeks. This part turns with the head.',
+const HINTS={front:'Head · Shape: draw the shape of the head with its outline. The shape stays still when the head turns.',
+ face:'Head · Skin: the skin (and any fringe or cheeks) that turns with the head when it turns.',
  hback:'Back of head: what you see from behind.',
- ear:'Ears: draw one ear. The other one copies it.',
+ ear:'Head · Ears: draw one ear. The other one copies it.',
  htop:'Hair top: a bun, bow, hat or anything on top of the head.',
  mouth:'Mouth: draw a closed mouth on the line. It will move when the puppet talks.',
  eye:'Eyes: draw one eye without the black dot. The other eye copies it.',
@@ -1509,10 +1511,14 @@ function drawStrip(){const c=$('vstrip'),r=c.getBoundingClientRect();if(!r.width
   x.fillStyle=getComputedStyle(c).color;x.font='800 13px Nunito,sans-serif';x.textAlign='center';x.fillText(LBL[v],cw*i+cw/2,r.height-6)})}
 const rigKey=v=>({face:'head',hback:'head',ear:'head',htop:'head',torso:'torso',torsoS:'torso',torsoB:'torso',handS:'hand',arm:'arm',hand:'hand',leg:'leg',foot:'foot',footS:'foot',front:'head',side:'head',q:'head',qb:'head',back:'head'})[v];
 $('rigS').oninput=e=>{const rk=rigKey(view);if(rk){D.rig[rk]=+e.target.value;drawTurn()}};$('rigS').onchange=()=>save();
-function setView(v){if(flt)placeFloat();lasso=null;view=v;setTimeout(drawLayers,0);for(const n of VIEWS)$('v_'+n).setAttribute('aria-pressed',n===v);paper.classList.toggle('wide',v==='bg');paper.classList.toggle('tall',BODY.includes(v));
+function setView(v){if(flt)placeFloat();lasso=null;view=v;setTimeout(drawLayers,0);if(typeof groupUI==='function')setTimeout(groupUI,0);for(const n of VIEWS)$('v_'+n).setAttribute('aria-pressed',n===v);paper.classList.toggle('wide',v==='bg');paper.classList.toggle('tall',BODY.includes(v));
  $('guide').hidden=true;$('regen').hidden=true;{const rk=rigKey(v);$('rigL').hidden=!rk;if(rk)$('rigS').value=D.rig[rk]}$('guide').style.top=v==='mouth'?'50%':(D.front.eyes[0]?D.front.eyes[0][1]/VH(v)*100:24)+'%';$('vstrip').hidden=v!=='mouth';
  if(tool==='anchor'&&!(['front','side','q'].includes(v)||PARTS.includes(v)))setTool('pen');sel=null;updHint();sizeCanvas(pc);drawPaper()}
 for(const n of VIEWS)$('v_'+n).onclick=()=>setView(n);
+// Head (shape, skin, ears, top) and Face (eyes, pupils, nose, mouth) each open their own small row; the parts underneath are unchanged
+const GRP={head:['front','face','ear','htop','hback'],face:['eye','pupil','nose','mouth']},gLast={head:'front',face:'eye'};
+function groupUI(){for(const g in GRP){const on=GRP[g].includes(view);if(on)gLast[g]=view;$('g_'+g).setAttribute('aria-pressed',on);$(g==='head'?'subHead':'subFace').hidden=!on}}
+$('g_head').onclick=()=>setView(gLast.head);$('g_face').onclick=()=>setView(gLast.face);
 $('eyes').value=D.eyeSize;$('eyes').oninput=e=>{D.eyeSize=+e.target.value;save();drawPaper();drawTurn()};
 $('undo').onclick=()=>{const u=UNDO[view];if(!u||!u.length)return;flt=null;$('selrow').hidden=true;{const o=JSON.parse(u.pop());if(Array.isArray(o))D[view].strokes=o;else{D[view].strokes=o.s;if(o.l)D[view].layers=o.l;else delete D[view].layers;D[view].al=o.a}}sel=null;drawLayers();bake(view);rebuild(view);save(view);drawPaper()};
 let armed=0;$('clear').onclick=e=>{if(Date.now()-armed<2500){if(flt){flt=null;$('selrow').hidden=true}snap();D[view].strokes=[];bake(view);rebuild(view);save(view);drawPaper();e.target.textContent='Clear view';armed=0}else{armed=Date.now();e.target.textContent='Tap again to clear';setTimeout(()=>e.target.textContent='Clear view',2500)}};
