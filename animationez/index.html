@@ -92,6 +92,22 @@ select{font:700 15px Nunito,system-ui,sans-serif;padding:8px;border-radius:10px;
 .edt{font-weight:800;font-variant-numeric:tabular-nums}
 .edname{display:flex;width:100%}
 .edname input,#ed .take input{flex:1 1 160px;font:16px Nunito,system-ui,sans-serif;padding:8px 10px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);min-height:40px}
+/* drawing has its own screen; the puppet / animation maker is the home screen */
+.makers{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.maker{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:12px 14px;border-radius:16px;min-height:64px}
+.maker b{font:800 19px/1.1 "Baloo 2",system-ui,sans-serif}.maker span{font-size:13px;color:var(--soft);font-weight:600}
+@media(max-width:480px){.makers{grid-template-columns:1fr}}
+#drawUI{display:none}
+body.drawing .hero,body.drawing main>:not(#drawUI){display:none!important}
+body.drawing #drawUI{display:grid;gap:12px;align-content:start;min-height:100svh}
+body.drawing.bgmode #partsRow,body.drawing.bgmode .bodyonly{display:none!important}
+body.drawing:not(.bgmode) #v_bg{display:none}
+.dtop{position:sticky;top:0;z-index:5;background:var(--panel);padding-block:4px}
+@media(min-width:900px){body.drawing #drawUI{grid-template-columns:minmax(300px,400px) minmax(0,1fr);align-items:start}
+ #drawUI>*{grid-column:1}#drawUI>.dtop{grid-column:1/-1}
+ #drawUI>#paper{grid-column:2;grid-row:2/span 40;position:sticky;top:64px;max-width:min(100%,calc(100svh - 110px))}
+ #drawUI>#paper.wide{max-width:none;width:min(100%,calc((100svh - 110px)*16/9))}
+ #drawUI>#paper.tall{max-width:calc((100svh - 110px)/2)}}
 </style>
 
 <div class="wrap">
@@ -124,19 +140,22 @@ select{font:700 15px Nunito,system-ui,sans-serif;padding:8px;border-radius:10px;
       <div class="row"><button id="edSave" class="on">Save changes</button><button id="edCopy">Save as new take</button></div>
       <p class="note" id="edMsg"></p>
     </div>
-    <p class="morehint">Scroll down to make your character ↓</p>
+    <div class="makers" role="group" aria-label="Drawing">
+      <button class="maker" id="openBody"><b>✏️ Body editor</b><span>Draw your puppet's head, face, body, arms and legs</span></button>
+      <button class="maker" id="openBg"><b>🏞 Background maker</b><span>Draw the backdrop behind your puppet</span></button>
+    </div>
   </div>
 </section>
 <main>
-  <section class="card" aria-label="Make your character">
-    <h2>Make your character</h2>
-    <div class="seg parts" role="group" aria-label="Part">
+  <section class="card drawui" id="drawUI" aria-label="Drawing">
+    <div class="row between dtop"><button id="backPup">← Back to puppet</button><h2 id="drawT">Body editor</h2></div>
+    <div class="seg parts" id="partsRow" role="group" aria-label="Part">
       <button id="v_front" aria-pressed="true">Head</button><button id="v_face" aria-pressed="false">Face</button><button id="v_eye" aria-pressed="false">Eyes</button><button id="v_pupil" aria-pressed="false">Pupils</button><button id="v_nose" aria-pressed="false">Nose</button><button id="v_mouth" aria-pressed="false">Mouth</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Hair top</button><button id="v_torso" aria-pressed="false">Body</button><button id="v_arm" aria-pressed="false">Arms</button><button id="v_hand" aria-pressed="false">Hands</button><button id="v_leg" aria-pressed="false">Legs</button><button id="v_footS" aria-pressed="false">Shoes</button><button id="v_bg" aria-pressed="false">Backdrop</button>
       <button id="v_q" hidden></button><button id="v_side" hidden></button><button id="v_qb" hidden></button><button id="v_back" hidden></button><button id="v_top" hidden></button><button id="v_handS" hidden></button>
     </div>
     <p class="hint" id="hint"></p>
     <div class="row"><div class="seg" role="group" aria-label="Tool" id="tools"></div><button id="undo">Undo</button><button id="mirB" aria-pressed="true">Mirror: on</button></div>
-    <div class="row"><button id="reset" class="big">Sample this part</button><button id="sampleAll" class="big">Sample character</button></div>
+    <div class="row"><button id="reset" class="big">Sample this part</button><button id="sampleAll" class="big bodyonly">Sample character</button></div>
     <div class="row" id="pal"></div>
     <div class="row"><label>Brush size <input type="range" id="size" min="2" max="120" value="8"></label></div>
     <div class="row sub" id="txtrow" hidden><input id="txtin" placeholder="Type text, then tap the paper" maxlength="80"><select id="txtf" aria-label="Font"><option value="'Baloo 2'">Bubbly</option><option value="Nunito">Clean</option><option value="Georgia,serif">Serif</option><option value="'Comic Sans MS',cursive">Comic</option></select></div>
@@ -151,8 +170,8 @@ select{font:700 15px Nunito,system-ui,sans-serif;padding:8px;border-radius:10px;
       <div class="row sub" id="panrow" hidden><button data-p="2h">2 side by side</button><button data-p="2v">2 stacked</button><button data-p="3h">3 strips</button><button data-p="4">4 grid</button><button data-p="b">Border only</button></div>
       <div class="row sub" id="canrow" hidden><button data-c="fh">Flip ↔</button><button data-c="fv">Flip ↕</button><button data-c="r180">Turn 180°</button><button data-c="paper">Fill paper with colour</button></div>
       <div class="row"><label id="rigL" hidden>Size on puppet <input type="range" id="rigS" min="0.2" max="2" step="0.01" value="1"></label><label>Eye size <input type="range" id="eyes" min="0.5" max="2" step="0.05" value="1"></label><label>Picture size <input type="range" id="psize" min="0.2" max="3" step="0.05" value="1" disabled></label></div>
-      <div class="row"><span class="note">More parts:</span><button id="v_hback" aria-pressed="false">Back of head</button><button id="v_torsoB" aria-pressed="false">Body back</button><button id="v_torsoS" aria-pressed="false">Body side</button><button id="v_foot" aria-pressed="false">Shoes front</button></div>
-      <div class="row"><button id="clear">Clear this part</button><button id="blankAll">New blank character</button><button id="regen" hidden>Regenerate this view</button></div>
+      <div class="row bodyonly"><span class="note">More parts:</span><button id="v_hback" aria-pressed="false">Back of head</button><button id="v_torsoB" aria-pressed="false">Body back</button><button id="v_torsoS" aria-pressed="false">Body side</button><button id="v_foot" aria-pressed="false">Shoes front</button></div>
+      <div class="row"><button id="clear">Clear this part</button><button id="blankAll" class="bodyonly">New blank character</button><button id="regen" hidden>Regenerate this view</button></div>
     </details>
   </section>
   <div class="below">
@@ -755,6 +774,12 @@ function drawTurn(){const el=$('turn');if(!el.children.length)el.innerHTML=ANG.m
  el.querySelectorAll('button').forEach(b=>{const c=b.querySelector('canvas');c.width=160;c.height=320;const x=c.getContext('2d');x.setTransform(.4,0,0,.4,0,0);x.clearRect(0,0,400,800);
   if(b.dataset.a==='top'){x.drawImage(cache.top,0,0,400,400);return}if(!D.torso||!SL.arm)return;x.translate(200,470);x.scale(.62,.62);drawPuppet(x,+b.dataset.a,[0,-400],1,VIS.rest,restPose())})}
 for(const v of VIEWS)bake(v);rebuild();setView('front');
+// switching screens: puppet / animation maker <-> body editor or background maker
+let lastBody='front';
+function openDraw(bg){document.body.classList.add('drawing');document.body.classList.toggle('bgmode',bg);$('drawT').textContent=bg?'Background maker':'Body editor';
+ if(bg){if(view!=='bg')lastBody=view;setView('bg')}else setView(view==='bg'?lastBody:view);scrollTo(0,0)}
+function closeDraw(){if(flt)placeFloat();if(view!=='bg')lastBody=view;document.body.classList.remove('drawing','bgmode');scrollTo(0,0)}
+$('openBody').onclick=()=>openDraw(false);$('openBg').onclick=()=>openDraw(true);$('backPup').onclick=closeDraw;
 $('turn').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.dataset.a==='top')return;turnTo(+b.dataset.a)});
 let armedR=0;$('regen').onclick=e=>{if(Date.now()-armedR<2500){snap();D[view]={eyes:[],mouth:null,nose:null,auto:true,strokes:[]};rebuild();save(view);drawPaper();e.target.textContent='Regenerate this view';armedR=0}else{armedR=Date.now();e.target.textContent='Tap again: your edits here will be replaced';setTimeout(()=>e.target.textContent='Regenerate this view',2500)}};
 
