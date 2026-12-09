@@ -86,6 +86,12 @@ input[type=color]{width:36px;height:36px;border:0;padding:0;background:none}
 select{font:700 15px Nunito,system-ui,sans-serif;padding:8px;border-radius:10px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);min-height:40px}
 #turnV{font-weight:800;font-variant-numeric:tabular-nums}
 .ticks{display:flex;justify-content:space-between;font-size:13px;color:var(--soft)}
+.edtrack{position:relative;height:36px}
+.edtrack input{position:absolute;inset:0;width:100%;height:36px;margin:0}
+#edMarks{position:absolute;top:8px;bottom:8px;background:#ff3d7f55;border-radius:6px;pointer-events:none}
+.edt{font-weight:800;font-variant-numeric:tabular-nums}
+.edname{display:flex;width:100%}
+.edname input,#ed .take input{flex:1 1 160px;font:16px Nunito,system-ui,sans-serif;padding:8px 10px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);min-height:40px}
 </style>
 
 <div class="wrap">
@@ -104,6 +110,20 @@ select{font:700 15px Nunito,system-ui,sans-serif;padding:8px;border-radius:10px;
       <button id="hold">Hold to babble (Space)</button>
       <form class="say" id="sayf" hidden><input id="sayt" placeholder="Type a line for the puppet to say" maxlength="300"><button class="on">Say it</button></form>
     </div>
+    <div class="card" id="ed" hidden aria-label="Edit take">
+      <div class="row between"><h2>Edit take</h2><button id="edX">Close</button></div>
+      <label class="edname">Name <input type="text" id="edName" maxlength="60"></label>
+      <div class="row"><button id="edPlay" class="big">▶ Preview</button><span id="edT" class="edt">0.0s</span></div>
+      <div class="edtrack"><div id="edMarks"></div><input type="range" id="edS" min="0" max="1000" step="10" value="0" aria-label="Playhead"></div>
+      <div class="row"><button id="edIn">Mark start</button><button id="edOut">Mark end</button><span class="note" id="edMk"></span></div>
+      <div class="row"><button id="edCut">✂ Cut marked piece</button><button id="edKeep">Keep only marked piece</button></div>
+      <div class="row"><button id="edTS">Trim before playhead</button><button id="edTE">Trim after playhead</button><button id="edPause">+1s pause here</button></div>
+      <div class="row"><button id="edSlow">Slower</button><button id="edFast">Faster</button><button id="edUndo">Undo</button></div>
+      <h3>Captions</h3><div class="takes" id="edLines"></div>
+      <form class="say" id="edAdd"><input id="edAddT" placeholder="Caption to add at the playhead" maxlength="300"><button>Add</button></form>
+      <div class="row"><button id="edSave" class="on">Save changes</button><button id="edCopy">Save as new take</button></div>
+      <p class="note" id="edMsg"></p>
+    </div>
     <p class="morehint">Scroll down to make your character ↓</p>
   </div>
 </section>
@@ -111,7 +131,7 @@ select{font:700 15px Nunito,system-ui,sans-serif;padding:8px;border-radius:10px;
   <section class="card" aria-label="Make your character">
     <h2>Make your character</h2>
     <div class="seg parts" role="group" aria-label="Part">
-      <button id="v_front" aria-pressed="true">Head</button><button id="v_face" aria-pressed="false">Face</button><button id="v_eye" aria-pressed="false">Eyes</button><button id="v_nose" aria-pressed="false">Nose</button><button id="v_mouth" aria-pressed="false">Mouth</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Hair top</button><button id="v_torso" aria-pressed="false">Body</button><button id="v_arm" aria-pressed="false">Arms</button><button id="v_hand" aria-pressed="false">Hands</button><button id="v_leg" aria-pressed="false">Legs</button><button id="v_footS" aria-pressed="false">Shoes</button><button id="v_bg" aria-pressed="false">Backdrop</button>
+      <button id="v_front" aria-pressed="true">Head</button><button id="v_face" aria-pressed="false">Face</button><button id="v_eye" aria-pressed="false">Eyes</button><button id="v_pupil" aria-pressed="false">Pupils</button><button id="v_nose" aria-pressed="false">Nose</button><button id="v_mouth" aria-pressed="false">Mouth</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Hair top</button><button id="v_torso" aria-pressed="false">Body</button><button id="v_arm" aria-pressed="false">Arms</button><button id="v_hand" aria-pressed="false">Hands</button><button id="v_leg" aria-pressed="false">Legs</button><button id="v_footS" aria-pressed="false">Shoes</button><button id="v_bg" aria-pressed="false">Backdrop</button>
       <button id="v_q" hidden></button><button id="v_side" hidden></button><button id="v_qb" hidden></button><button id="v_back" hidden></button><button id="v_top" hidden></button><button id="v_handS" hidden></button>
     </div>
     <p class="hint" id="hint"></p>
@@ -165,7 +185,7 @@ select{font:700 15px Nunito,system-ui,sans-serif;padding:8px;border-radius:10px;
 {
 const $=id=>document.getElementById(id);
 const circ=(cx,cy,r,a0,a1,n=40)=>Array.from({length:n+1},(_,i)=>{const a=(a0+(a1-a0)*i/n)*Math.PI/180;return[Math.round(cx+r*Math.cos(a)),Math.round(cy+r*Math.sin(a))]});
-const SK='#f4b98f',HR='#3b2417',VIEWS=['front','face','hback','ear','htop','q','side','qb','back','top','eye','nose','mouth','torso','torsoS','torsoB','arm','hand','handS','leg','foot','footS','bg'];
+const SK='#f4b98f',HR='#3b2417',VIEWS=['front','face','hback','ear','htop','q','side','qb','back','top','eye','pupil','nose','mouth','torso','torsoS','torsoB','arm','hand','handS','leg','foot','footS','bg'];
 const BODY=[],PARTS=['torso','torsoS','torsoB','arm','hand','handS','leg','foot','footS'],VW=v=>v==='bg'?800:400,VH=v=>v==='bg'?450:400;
 const SAMPLE={
  front:{eyes:[[158,214],[242,214]],mouth:[200,284],nose:[200,248],j:{neck:[200,326],ear:[80,240]},strokes:[{c:HR,s:254,p:[[200,206]]},{c:'#1b1b1b',s:5,p:circ(200,206,127,0,360,64)}]},
@@ -180,6 +200,7 @@ const SAMPLE={
  q:{eyes:[],mouth:null,auto:true,strokes:[]},qb:{eyes:[],mouth:null,auto:true,strokes:[]},back:{eyes:[],mouth:null,auto:true,strokes:[]},
  top:{eyes:[],mouth:null,strokes:[{c:SK,s:50,p:[[82,210]]},{c:SK,s:50,p:[[318,210]]},{c:SK,s:40,p:[[200,82]]},{c:HR,s:236,p:[[200,205]]},{c:'#2a180f',s:6,p:[[200,120],[196,170],[204,220],[200,280]]}]},
  mouth:{eyes:[],mouth:null,strokes:[{c:'#c2425a',s:20,p:circ(200,330,145,236,304,20)},{c:'#d9566e',s:24,p:circ(200,120,112,58,122,20)},{c:'#5a1420',s:5,p:[[112,200],[288,200]]},{c:'#fff',s:6,p:[[185,188],[200,184]]}]},
+ pupil:{eyes:[],mouth:null,strokes:[]},
  eye:{eyes:[],mouth:null,strokes:[{c:'#fff',s:110,p:[[160,200],[240,200]]},{c:'#17142b',s:8,p:circ(200,330,160,234,306,24)},{c:'#17142b',s:6,p:circ(200,105,130,54,126,24)},{c:'#17142b',s:6,p:[[140,160],[126,138]]},{c:'#17142b',s:6,p:[[175,150],[170,124]]},{c:'#17142b',s:6,p:[[215,150],[222,125]]}]},
  torso:{eyes:[],mouth:null,j:{neck:[200,40],shoulderL:[122,108],shoulderR:[278,108],hipL:[166,352],hipR:[234,352]},strokes:[
  {c:SK,s:54,p:[[200,14],[200,70]]},{c:'#2337ff',s:120,p:[[170,330],[230,330]]},{c:'#ff3d7f',s:122,p:[[160,135],[160,250]]},{c:'#ff3d7f',s:122,p:[[240,135],[240,250]]},
@@ -314,8 +335,8 @@ const eoff=document.createElement('canvas');eoff.width=eoff.height=200;
 function eye(x,cx,cy,lx,ly,blink,kx,mir){if(!mine('eye')||(EDIT&&!D.eye.strokes.length)){if(EDIT)dotGuide(x,'eye',cx,cy,kx);return}const I=info.eye,u=.15*D.eyeSize,o=eoff.getContext('2d');
  o.setTransform(1,0,0,1,0,0);o.clearRect(0,0,200,200);o.setTransform(.5,0,0,.5,0,0);if(mir){o.translate(400,0);o.scale(-1,1)}o.drawImage(cache.eye,0,0,400,400);
  const d=Math.hypot(lx-cx,ly-cy)||1,m=Math.min(1,d/60);let dx=(lx-cx)/d*m,dy=(ly-cy)/d*m;if(mir)dx=-dx;
- const pr=I.h*.3,px=I.cx+dx*I.w*.22,py=I.cy+dy*I.h*.16;o.globalCompositeOperation='source-atop';o.fillStyle='#17142b';o.beginPath();o.arc(px,py,pr,0,7);o.fill();
- o.fillStyle='#fff';o.beginPath();o.arc(px-pr*.35,py-pr*.4,pr*.3,0,7);o.fill();o.globalCompositeOperation='source-over';
+ const pr=I.h*.3,px=I.cx+dx*I.w*.22,py=I.cy+dy*I.h*.16;o.globalCompositeOperation='source-atop';if(D.pupil&&D.pupil.strokes.length&&cache.pupil)o.drawImage(cache.pupil,px-I.cx,py-I.cy,400,400);else{o.fillStyle='#17142b';o.beginPath();o.arc(px,py,pr,0,7);o.fill();
+ o.fillStyle='#fff';o.beginPath();o.arc(px-pr*.35,py-pr*.4,pr*.3,0,7);o.fill()}o.globalCompositeOperation='source-over';
  const ccx=mir?400-I.cx:I.cx;x.save();x.translate(cx,cy);x.scale(kx,blink);x.drawImage(eoff,-ccx*u,-I.cy*u,400*u,400*u);x.restore()}
 function eyeB(x,cx,cy,lx,ly,blink,kx){const r=14*D.eyeSize;x.save();x.translate(cx,cy);x.scale(kx,blink);
  x.fillStyle='#fff';x.strokeStyle='#17142b';x.lineWidth=3;x.beginPath();x.ellipse(0,0,r,r*1.15,0,0,7);x.fill();x.stroke();
@@ -553,7 +574,7 @@ function solveIK(kind,side,t,base,target){const g=limbGeo(kind,side,t),dx=target
 // sketchbook
 const pc=$('pc'),pctx=pc.getContext('2d'),paper=$('paper');
 function sizeCanvas(c){const r=c.getBoundingClientRect(),k=devicePixelRatio||1;c.width=Math.max(1,r.width*k);c.height=Math.max(1,r.height*k);return[r.width,r.height,k]}
-function drawPaper(){if(!cache[view])return;const blankTab=!D[view].strokes.length&&!(D[view].auto&&GEN[view]);const k=pc.width/VW(view);pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,VW(view),VH(view));const earShift=()=>{if(view==='ear'&&D.front.j&&D.front.j.ear){const I0=D.ear.strokes.length&&info.ear?info.ear:{cx:200,cy:203};pctx.translate(I0.cx-D.front.j.ear[0],I0.cy-D.front.j.ear[1])}};pctx.save();earShift();if(HEADV.includes(view))faceComposite(pctx,view);pctx.restore();if(adjOn)pctx.filter=fstr();if(!blankTab)pctx.drawImage(cache[view],0,0,VW(view),VH(view));if(flt){drawFloat(pctx);pctx.filter='none';outlineFloat(pctx)}pctx.filter='none';
+function drawPaper(){if(!cache[view])return;const blankTab=!D[view].strokes.length&&!(D[view].auto&&GEN[view]);const k=pc.width/VW(view);pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,VW(view),VH(view));const earShift=()=>{if(view==='ear'&&D.front.j&&D.front.j.ear){const I0=D.ear.strokes.length&&info.ear?info.ear:{cx:200,cy:203};pctx.translate(I0.cx-D.front.j.ear[0],I0.cy-D.front.j.ear[1])}};pctx.save();earShift();if(HEADV.includes(view))faceComposite(pctx,view);if(view==='pupil'&&cache.eye){pctx.globalAlpha=.5;pctx.drawImage(cache.eye,0,0,400,400);pctx.globalAlpha=1;if(!D.pupil.strokes.length&&info.eye){const I=info.eye;pctx.setLineDash([6,6]);pctx.strokeStyle='rgb(176,140,240)';pctx.lineWidth=3;pctx.beginPath();pctx.arc(I.cx,I.cy,I.h*.3,0,7);pctx.stroke();pctx.setLineDash([])}}pctx.restore();if(adjOn)pctx.filter=fstr();if(!blankTab)pctx.drawImage(cache[view],0,0,VW(view),VH(view));if(flt){drawFloat(pctx);pctx.filter='none';outlineFloat(pctx)}pctx.filter='none';
  if(lasso&&lasso.length>1){pctx.setLineDash([6,5]);pctx.strokeStyle='#ff3d7f';pctx.lineWidth=2;pctx.beginPath();pctx.moveTo(...lasso[0]);for(const q of lasso)pctx.lineTo(...q);pctx.stroke();pctx.setLineDash([])}
  const V=D[view];if(!V.strokes.length&&!(V.auto&&GEN[view])){const gd=guideFor(view,[176,140,240]);if(gd){pctx.drawImage(gd,0,0,VW(view),VH(view));pctx.drawImage(gd,1,0,VW(view),VH(view))}}
  pctx.save();earShift();EDIT=true;if(KEYV[view]||(HEADV.includes(view)&&view!=='hback'))feat(pctx,'front',null,0,200,240,1,VIS.rest);EDIT=false;pctx.restore();
@@ -689,6 +710,7 @@ const HINTS={front:'Head: draw the head shape in your hair colour, with its outl
  htop:'Hair top: a bun, bow, hat or anything on top of the head.',
  mouth:'Mouth: draw a closed mouth on the line. It will move when the puppet talks.',
  eye:'Eyes: draw one eye without the black dot. The other eye copies it.',
+ pupil:'Pupils: draw the pupil on the eye. It moves to look around, and the other eye copies it. Leave it blank to keep the plain dot.',
  nose:'Nose: draw the nose big in the middle.',
  torsoB:'Body back: the body from behind.',torsoS:'Body side: the body from the side, facing right.',
  torso:'Body: draw the shirt and the top of the trousers, facing you.',
@@ -720,7 +742,7 @@ for(const n of VIEWS)$('v_'+n).onclick=()=>setView(n);
 $('eyes').value=D.eyeSize;$('eyes').oninput=e=>{D.eyeSize=+e.target.value;save();drawPaper();drawTurn()};
 $('undo').onclick=()=>{const u=UNDO[view];if(!u||!u.length)return;flt=null;$('selrow').hidden=true;D[view].strokes=JSON.parse(u.pop());sel=null;bake(view);rebuild(view);save(view);drawPaper()};
 let armed=0;$('clear').onclick=e=>{if(Date.now()-armed<2500){if(flt){flt=null;$('selrow').hidden=true}snap();D[view].strokes=[];bake(view);rebuild(view);save(view);drawPaper();e.target.textContent='Clear view';armed=0}else{armed=Date.now();e.target.textContent='Tap again to clear';setTimeout(()=>e.target.textContent='Clear view',2500)}};
-const CHAR=['front','face','hback','ear','htop','eye','nose','mouth','torso','torsoS','torsoB','arm','hand','leg','foot','footS'];let armedB=0;
+const CHAR=['front','face','hback','ear','htop','eye','pupil','nose','mouth','torso','torsoS','torsoB','arm','hand','leg','foot','footS'];let armedB=0;
 $('blankAll').onclick=e=>{if(Date.now()-armedB<2500){for(const v of CHAR){D[v].strokes=[];bake(v);save(v)}rebuild();sliceAll();drawPaper();e.target.textContent='New blank character';armedB=0;
   $('hint').textContent='Blank character: draw each part on its tab (Head shape, Face, Torso, Arm, Hand, Leg, Foot side…). Joints stay where they were. Tap Sample on any tab to bring that part of the example back.'}
  else{armedB=Date.now();e.target.textContent='Tap again: clears every character drawing';setTimeout(()=>e.target.textContent='New blank character',2500)}};
@@ -794,9 +816,10 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 let DL=null,armedDel=null;const canVideo=!!(sc.captureStream&&window.MediaRecorder);
 function drawTakes(){const el=$('takes');if(!TAKES.length){el.innerHTML='<p class="empty">No takes yet. Press Record, then move your puppet and talk. Press Stop when you are done.</p>';return}
  el.innerHTML=TAKES.map((t,i)=>`<div class="take"><b>${esc(t.name)}</b><span>${fmt(t.dur)} · ${t.lines.length} line${t.lines.length===1?'':'s'}</span>
- <button data-i="${i}" data-a="play">${play&&play.tk===t&&!play.vo?'■ Stop':'▶ Play'}</button><button data-i="${i}" data-a="vo">${play&&play.tk===t&&play.vo?'■ Stop':'🎙 Voice-over'}</button>${canVideo?`<button data-i="${i}" data-a="vid">Video</button>`:''}<button data-i="${i}" data-a="del">${armedDel===t?'Sure?':'Delete'}</button></div>`).join('')}
+ <button data-i="${i}" data-a="play">${play&&play.tk===t&&!play.vo?'■ Stop':'▶ Play'}</button><button data-i="${i}" data-a="vo">${play&&play.tk===t&&play.vo?'■ Stop':'🎙 Voice-over'}</button><button data-i="${i}" data-a="edit">${EDO===t?'Editing…':'✂ Edit'}</button>${canVideo?`<button data-i="${i}" data-a="vid">Video</button>`:''}<button data-i="${i}" data-a="del">${armedDel===t?'Sure?':'Delete'}</button></div>`).join('')}
 $('takes').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const tk=TAKES[+b.dataset.i],a=b.dataset.a;
  if(a==='play'||a==='vo'){const same=play&&play.tk===tk;if(play)endPlay();if(!same)startPlay(tk,a==='vo');drawTakes()}
+ if(a==='edit'){openEd(tk);return}
  if(a==='del'){if(armedDel===tk){armedDel=null;dropTake(tk)}else{armedDel=tk;drawTakes();setTimeout(()=>{if(armedDel===tk){armedDel=null;drawTakes()}},2500)}}
  if(a==='vid'){if(play)endPlay();const chunks=[],mr=new MediaRecorder(sc.captureStream(30),{mimeType:MediaRecorder.isTypeSupported('video/webm;codecs=vp9')?'video/webm;codecs=vp9':'video/webm'});
   mr.ondataavailable=ev=>{if(ev.data.size)chunks.push(ev.data)};
@@ -806,6 +829,47 @@ $('takes').addEventListener('click',async e=>{const b=e.target.closest('button')
   $('takenote').textContent='Recording video of “'+tk.name+'”…';mr.start();startPlay(tk,false,()=>mr.stop());drawTakes()}});
 drawTakes();
 
+// ===== edit a take: scrub, trim, cut, pause, speed, captions =====
+let ED=null,EDO=null,EDU=[],mkA=null,mkB=null,edDirty=false,edArm=0;
+const sec=ms=>(ms/1000).toFixed(1)+'s';
+const stAt=(F,ms)=>{let r=F[0];for(const f of F){if(f[0]<=ms)r=f;else break}return r};
+const edMsg=s=>{$('edMsg').textContent=s};
+function edTime(){if(ED)$('edT').textContent=sec(play?play.el:0)+' / '+sec(ED.dur)}
+function edUI(){if(!ED||!play)return;if(document.activeElement!==$('edName'))$('edName').value=ED.name;const s=$('edS');s.max=ED.dur;s.value=play.el;edTime();
+ $('edPlay').textContent=play.run?'❚❚ Pause':'▶ Preview';$('edUndo').disabled=!EDU.length;
+ const pc=mkA!==null&&mkB!==null&&mkB-mkA>=100;$('edMk').textContent=mkA===null?'No piece marked':'Piece: '+sec(mkA)+' → '+(mkB===null?'…':sec(mkB));$('edCut').disabled=$('edKeep').disabled=!pc;
+ const m=$('edMarks');m.style.left=mkA!==null?(mkA/ED.dur*100)+'%':'0';m.style.width=pc?((mkB-mkA)/ED.dur*100)+'%':mkA!==null?'3px':'0';
+ $('edLines').innerHTML=ED.lines.length?ED.lines.map((l,i)=>`<div class="take"><span>${sec(l[0])}</span><input type="text" data-li="${i}" value="${esc(l[1])}" aria-label="Caption at ${sec(l[0])}" maxlength="300"><button data-li="${i}" data-x="go">Go</button><button data-li="${i}" data-x="del">Delete</button></div>`).join(''):'<p class="empty">No captions in this take. Type one below to add it at the playhead.</p>'}
+function edSet(n,msg){const f=n.f||ED.f,d=n.dur!==undefined?n.dur:ED.dur;if(f.length<2||d<200){edMsg('That would leave nothing to play.');return false}
+ EDU.push(JSON.stringify(ED));if(EDU.length>30)EDU.shift();Object.assign(ED,n);play.el=Math.min(play.el,ED.dur);play.run=false;mkA=mkB=null;edDirty=true;edMsg(msg||'');edUI();return true}
+const shiftF=(F,g)=>F.map(x=>[Math.round(x[0]+g),...x.slice(1)]);
+function keepPart(a,b){const s=stAt(ED.f,a);return{f:[[0,...s.slice(1)],...shiftF(ED.f.filter(x=>x[0]>a&&x[0]<=b),-a)],lines:ED.lines.filter(l=>l[0]>=a&&l[0]<b).map(l=>[Math.round(l[0]-a),l[1]]),dur:Math.round(b-a)}}
+function cutPart(a,b){const g=b-a,s=stAt(ED.f,b);return{f:[...ED.f.filter(x=>x[0]<a),[Math.round(a),...s.slice(1)],...shiftF(ED.f.filter(x=>x[0]>b),-g)],
+ lines:ED.lines.filter(l=>l[0]<a||l[0]>=b).map(l=>l[0]>=b?[Math.round(l[0]-g),l[1]]:l),dur:Math.round(ED.dur-g)}}
+function pauseAt(a,ms){a=Math.round(a);const hold=stAt(ED.f,a).slice(1);hold[3]=0;return{f:[...ED.f.filter(x=>x[0]<=a),[a+1,...hold],[a+ms,...hold],...shiftF(ED.f.filter(x=>x[0]>a),ms)],lines:ED.lines.map(l=>l[0]>a?[l[0]+ms,l[1]]:l),dur:ED.dur+ms}}
+function speedBy(k){const r=v=>Math.round(v*k);return{f:ED.f.map(x=>[r(x[0]),...x.slice(1)]),lines:ED.lines.map(l=>[r(l[0]),l[1]]),dur:r(ED.dur)}}
+function openEd(tk){if(play)endPlay();if(rec)stopRec();EDO=tk;ED=clone(tk);EDU=[];mkA=mkB=null;edDirty=false;
+ play={tk:ED,ed:true,el:0,run:false,i:0,li:0,onEnd:()=>{$('ed').hidden=true;ED=null;EDO=null}};$('ed').hidden=false;edMsg('Drag the slider to scrub. The stage shows that moment.');edUI();drawTakes();stage.scrollIntoView({behavior:'smooth',block:'start'})}
+$('edX').onclick=()=>{if(edDirty&&Date.now()-edArm>2500){edArm=Date.now();edMsg('You have unsaved changes. Tap Close again to throw them away.');return}endPlay()};
+$('edS').addEventListener('input',e=>{if(!play||!play.ed)return;play.run=false;play.el=+e.target.value;edUI()});
+$('edPlay').onclick=()=>{if(!play||!play.ed)return;if(play.run)play.run=false;else{if(play.el>=ED.dur-50)play.el=0;play.t0=performance.now()-play.el;play.run=true}edUI()};
+$('edIn').onclick=()=>{mkA=Math.round(play.el);if(mkB!==null&&mkB<=mkA)mkB=null;edUI()};
+$('edOut').onclick=()=>{const v=Math.round(play.el);if(mkA===null)mkA=0;if(v<=mkA){edMsg('The end mark must be after the start mark.');return}mkB=v;edUI()};
+$('edCut').onclick=()=>edSet(cutPart(mkA,mkB),'Piece cut out.');
+$('edKeep').onclick=()=>{if(edSet(keepPart(mkA,mkB),'Kept only the marked piece.')){play.el=0;edUI()}};
+$('edTS').onclick=()=>{if(play.el<50)return;if(edSet(keepPart(play.el,ED.dur),'Trimmed the start.')){play.el=0;edUI()}};
+$('edTE').onclick=()=>edSet(keepPart(0,play.el),'Trimmed the end.');
+$('edPause').onclick=()=>edSet(pauseAt(play.el,1000),'Added a 1 second pause.');
+$('edSlow').onclick=()=>{const e0=play.el;if(edSet(speedBy(1.25),'Slowed down.')){play.el=Math.min(ED.dur,e0*1.25);edUI()}};
+$('edFast').onclick=()=>{const e0=play.el;if(edSet(speedBy(.8),'Sped up.')){play.el=e0*.8;edUI()}};
+$('edUndo').onclick=()=>{const u=EDU.pop();if(!u)return;Object.assign(ED,JSON.parse(u));play.el=Math.min(play.el,ED.dur);play.run=false;mkA=mkB=null;edMsg('Undone.');edUI()};
+$('edName').addEventListener('input',e=>{ED.name=e.target.value;edDirty=true});
+$('edLines').addEventListener('input',e=>{const i=e.target.dataset.li;if(i===undefined)return;ED.lines[+i][1]=e.target.value;edDirty=true});
+$('edLines').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.li;if(b.dataset.x==='go'){play.run=false;play.el=ED.lines[i][0];edUI()}else{EDU.push(JSON.stringify(ED));ED.lines.splice(i,1);edDirty=true;edUI()}});
+$('edAdd').addEventListener('submit',e=>{e.preventDefault();const v=$('edAddT').value.trim();if(!v)return;EDU.push(JSON.stringify(ED));ED.lines.push([Math.round(play.el),v]);ED.lines.sort((a,b)=>a[0]-b[0]);$('edAddT').value='';edDirty=true;edUI()});
+$('edSave').onclick=()=>{ED.name=ED.name.trim()||EDO.name;Object.assign(EDO,clone({name:ED.name,dur:ED.dur,f:ED.f,lines:ED.lines}));storeTake(EDO);edDirty=false;edMsg('Saved.');drawTakes()};
+$('edCopy').onclick=()=>{const tk={...clone(ED),id:'take_'+Date.now().toString(36),created:Date.now(),name:(ED.name.trim()||EDO.name)+' (edit)'};TAKES.unshift(tk);storeTake(tk);ED.name=tk.name;EDO=tk;edDirty=false;edMsg('Saved as a new take.');edUI();drawTakes()};
+
 // mouth driver: a queue of shapes for your voice, a timed track for spoken lines
 let Q=[],qEnd=0,curV='rest',tts={on:false,seq:[],ms:0,at:0};
 const BAB=['ba','la','mo','tee','yo','wah','fi','do','nu','sha','ree'];
@@ -813,10 +877,10 @@ const packPose=P=>[...P.armL,...P.armR,...P.legL,...P.legR,...P.handL,...P.handR
 const unpackPose=a=>a.length<26?null:({armL:a.slice(0,4),armR:a.slice(4,8),legL:a.slice(8,12),legR:a.slice(12,16),handL:a.slice(16,21),handR:a.slice(21,26),pitch:a[26]||0,wristL:a[27]||0,wristR:a[28]||0,headTilt:a[29]||0,lean:a[30]||0});
 let EP=restPose();
 function frame(t){
- if(play){const F=play.tk.f,el=t-play.t0;while(play.i<F.length-1&&F[play.i+1][0]<=el)play.i++;const f=F[play.i];
+ if(play){if(play.ed){if(play.run){play.el=t-play.t0;if(play.el>=play.tk.dur){play.el=play.tk.dur;play.run=false;edUI()}$('edS').value=play.el;edTime()}play.i=0}const F=play.tk.f,el=play.ed?play.el:t-play.t0;while(play.i<F.length-1&&F[play.i+1][0]<=el)play.i++;const f=F[play.i];
   pos={x:f[1],y:f[2]};ang=angT=f[3];scl=f[5];if(f.length>6&&!play.vo){const up=unpackPose(f.slice(6));if(up)POSE=up}
-  while(play.li<play.tk.lines.length&&play.tk.lines[play.li][0]<=el){const ln=play.tk.lines[play.li++][1];if(!play.vo){say(ln);if(TTS&&$('readA').checked)TTS.speak(ln).catch(()=>{})}}
-  if(!play.vo)curV=VK[f[4]];if(el>play.tk.dur)endPlay()}
+  if(play.ed){let c='';for(const l of play.tk.lines)if(l[0]<=el&&el-l[0]<3500)c=l[1];capText=c;capUntil=t+200}else while(play.li<play.tk.lines.length&&play.tk.lines[play.li][0]<=el){const ln=play.tk.lines[play.li++][1];if(!play.vo){say(ln);if(TTS&&$('readA').checked)TTS.speak(ln).catch(()=>{})}}
+  if(!play.vo)curV=VK[f[4]];if(!play.ed&&el>play.tk.dur)endPlay()}
  else{scl=+$('scale').value;const st=.005;if(keys.ArrowLeft){pos.x=Math.max(0,pos.x-st)}if(keys.ArrowRight){pos.x=Math.min(1,pos.x+st)}
   if(keys.ArrowUp){pos.y=Math.max(.1,pos.y-st)}if(keys.ArrowDown)pos.y=Math.min(1,pos.y+st);ang+=(angT-ang)*.12}
  if(!play||play.vo){if(tts.on){const ph=tts.ms+(t-tts.at);let acc=0,v='rest';for(const q of tts.seq){acc+=q.d;if(acc>ph){v=q.v;break}}curV=v}
@@ -875,3 +939,4 @@ const use=n=>window.claude&&window.claude.use?window.claude.use(n).catch(()=>nul
   TAKES=tk.sort((a,b)=>b.created-a.created);drawTakes()}catch(e){}})();
 }
 </script>
+
