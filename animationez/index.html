@@ -929,6 +929,11 @@ const HEADP=['front','face','hback','eye','nose','mouth'],EXAMPLE={};for(const v
 SAMPLE.front.strokes=[{c:SK,s:254,p:[[200,206]]},{c:'#1b1b1b',s:5,p:circ(200,206,127,0,360,64)}];for(const v of ['face','hback','eye','nose','mouth'])SAMPLE[v].strokes=[];
 const EXV=v=>EXAMPLE[v]||SAMPLE[v];
 function blankHead(k){let ch=[];try{if(localStorage.getItem('animEZ-blankHead'+k))return ch}catch(e){}for(const v of HEADP){const st=D[v]&&D[v].strokes;if(st&&st.length&&JSON.stringify(st)===JSON.stringify(EXAMPLE[v].strokes)){D[v].strokes=[];ch.push(v)}}return ch}
+function noHair(k){const ch=[];try{if(localStorage.getItem('animEZ-noHair'+k))return ch}catch(e){}
+ const isH=c=>c===HR||c==='#2a180f';
+ for(const v of ['front','face','hback']){const st=D[v]&&D[v].strokes;if(!st||!st.length)continue;const n0=JSON.stringify(st);
+  D[v].strokes=st.filter(q=>!(isH(q.c)&&!(v==='front'&&q.s===254))).map(q=>v==='front'&&isH(q.c)&&q.s===254?{...q,c:SK}:q);if(JSON.stringify(D[v].strokes)!==n0)ch.push(v)}
+ try{localStorage.setItem('animEZ-noHair'+k,'1')}catch(e){}return ch}
 const blankDone=k=>{try{localStorage.setItem('animEZ-blankHead'+k,'1')}catch(e){}};
 let D;try{D=JSON.parse(localStorage.getItem('doodle-puppet-v6'))}catch(e){}
 if(!D||!D.front)D={eyeSize:1,...clone(SAMPLE)};for(const v of VIEWS)if(!D[v])D[v]=clone(SAMPLE[v]);if(!('nose' in D.front))D.front.nose=[200,228];D.rig=Object.assign({},RIG0,D.rig||{});
@@ -944,7 +949,7 @@ for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if
 if(D.bg&&!D.bg.blank0){if(D.bg.strokes.length===7&&D.bg.strokes[0].c==='#8fd3ff')D.bg.strokes=[];D.bg.blank0=1}
 if(D.torso&&!D.torso.pk){if(D.torso.strokes.length===8)D.torso.strokes.push(...clone(SAMPLE.torso.strokes.slice(8)));D.torso.pk=1}
 if(D.hand)D.hand.strokes=D.hand.strokes.filter(k=>k.c!=='#ffe3d3'&&k.c!=='#dd9772');
-if(blankHead('').length)try{localStorage.setItem('doodle-puppet-v6',JSON.stringify(D))}catch(e){}blankDone('');
+if(blankHead('').length+noHair('').length)try{localStorage.setItem('doodle-puppet-v6',JSON.stringify(D))}catch(e){}blankDone('');
 let DB=null,UID=null;const dirty=new Set();let saveT;
 function save(v){try{localStorage.setItem('doodle-puppet-v6',JSON.stringify(D))}catch(e){}if(v)dirty.add(v);clearTimeout(saveT);saveT=setTimeout(flush,900)}
 function flush(){if(!DB)return;for(const v of dirty)DB.collection('data/users/'+UID).doc('v6view_'+v).set({json:JSON.stringify(D[v])}).catch(()=>{});
@@ -1735,7 +1740,7 @@ mic.onclick=async()=>{if(LV){liveOff();micUI();$('micmsg').textContent='';return
  try{const snap=await db.collection('data/users/'+uid).get();const got={};const tk=[];for(const doc of snap.docs){const v=doc.data();const id=doc.id;if(!v)continue;
    if(id&&id.startsWith('v6view_')&&v.json)got[id.slice(7)]=JSON.parse(v.json);else if(id==='v6meta'){D.blankStart=v.blankStart||0;if(v.eyeSize)D.eyeSize=v.eyeSize;if(v.rig)D.rig=Object.assign({},RIG0,v.rig)}else if(id&&id.startsWith('take_')&&v.json)tk.push(JSON.parse(v.json))}
   DB=db;UID=uid;
-  if(Object.keys(got).length){for(const v in got)if(D[v])D[v]=got[v];if(splitHead()){dirty.add('front');dirty.add('face')}if(noBun())dirty.add('htop');for(const v of blankHead('db'))dirty.add(v);blankDone('db');for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if(k.c===SK&&k.s===206&&k.p&&k.p.length===2&&k.p[0][1]===248){k.s=194;k.p=[[200,236]];dirty.add(v)}});if(blankStart())CHARV.forEach(v=>dirty.add(v));for(const v of VIEWS)bake(v);rebuild();drawPaper();$('eyes').value=D.eyeSize}else{VIEWS.forEach(v=>dirty.add(v));flush()}
+  if(Object.keys(got).length){for(const v in got)if(D[v])D[v]=got[v];if(splitHead()){dirty.add('front');dirty.add('face')}if(noBun())dirty.add('htop');for(const v of blankHead('db'))dirty.add(v);blankDone('db');for(const v of noHair('db'))dirty.add(v);for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if(k.c===SK&&k.s===206&&k.p&&k.p.length===2&&k.p[0][1]===248){k.s=194;k.p=[[200,236]];dirty.add(v)}});if(blankStart())CHARV.forEach(v=>dirty.add(v));for(const v of VIEWS)bake(v);rebuild();drawPaper();$('eyes').value=D.eyeSize}else{VIEWS.forEach(v=>dirty.add(v));flush()}
   const known=new Set(tk.map(t=>t.id));for(const t of TAKES)if(!known.has(t.id)){tk.push(t);storeTake(t)}
   TAKES=tk.sort((a,b)=>b.created-a.created);drawTakes()}catch(e){}})();
 }
