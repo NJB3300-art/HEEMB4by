@@ -1088,7 +1088,7 @@ function eye(x,cx,cy,lx,ly,blink,kx,mir){if(!mine('eye')||(EDIT&&!D.eye.strokes.
  const d=Math.hypot(lx-cx,ly-cy)||1,m=Math.min(1,d/60);let dx=(lx-cx)/d*m,dy=(ly-cy)/d*m;if(mir)dx=-dx;
  const pr=I.h*.3,px=I.cx+dx*I.w*.22,py=I.cy+dy*I.h*.16;o.globalCompositeOperation='source-atop';if(D.pupil&&D.pupil.strokes.length&&cache.pupil)o.drawImage(cache.pupil,px-I.cx,py-I.cy,400,400);else{o.fillStyle='#17142b';o.beginPath();o.arc(px,py,pr,0,7);o.fill();
  o.fillStyle='#fff';o.beginPath();o.arc(px-pr*.35,py-pr*.4,pr*.3,0,7);o.fill()}o.globalCompositeOperation='source-over';
- const ccx=mir?400-I.cx:I.cx;x.save();x.translate(cx,cy);x.scale(kx,blink);x.drawImage(eoff,-ccx*u,-I.cy*u,400*u,400*u);x.restore()}
+ x.save();x.translate(cx,cy);x.scale(kx,blink);x.drawImage(eoff,-200*u,-200*u,400*u,400*u);x.restore()}
 function eyeB(x,cx,cy,lx,ly,blink,kx){const r=14*D.eyeSize;x.save();x.translate(cx,cy);x.scale(kx,blink);
  x.fillStyle='#fff';x.strokeStyle='#17142b';x.lineWidth=3;x.beginPath();x.ellipse(0,0,r,r*1.15,0,0,7);x.fill();x.stroke();
  const d=Math.hypot(lx-cx,ly-cy)||1,m=Math.min(r*.45,d*.08);x.fillStyle='#17142b';x.beginPath();x.arc((lx-cx)/d*m,(ly-cy)/d*m,r*.5,0,7);x.fill();
@@ -1340,7 +1340,7 @@ function solveIK(kind,side,t,base,target){const g=limbGeo(kind,side,t),dx=target
 // sketchbook
 const pc=$('pc'),pctx=pc.getContext('2d'),paper=$('paper');
 function sizeCanvas(c){const r=c.getBoundingClientRect(),k=devicePixelRatio||1;c.width=Math.max(1,r.width*k);c.height=Math.max(1,r.height*k);return[r.width,r.height,k]}
-function drawPaper(){if(view==='hair3'){drawHairPaper();return}if(!cache[view])return;if(LC[view]&&!LC[view]._alias)compose(view);const blankTab=!D[view].strokes.length&&!(D[view].auto&&GEN[view]);const k=pc.width/VW(view);pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,VW(view),VH(view));const earShift=()=>{if(view==='ear'&&D.front.j&&D.front.j.ear){const I0=D.ear.strokes.length&&info.ear?info.ear:{cx:200,cy:203};pctx.translate(I0.cx-D.front.j.ear[0],I0.cy-D.front.j.ear[1])}};pctx.save();earShift();if(HEADV.includes(view))faceComposite(pctx,view);if(view==='pupil'&&cache.eye){pctx.globalAlpha=.5;pctx.drawImage(cache.eye,0,0,400,400);pctx.globalAlpha=1;if(!D.pupil.strokes.length&&info.eye){const I=info.eye;pctx.setLineDash([6,6]);pctx.strokeStyle='rgb(176,140,240)';pctx.lineWidth=3;pctx.beginPath();pctx.arc(I.cx,I.cy,I.h*.3,0,7);pctx.stroke();pctx.setLineDash([])}}pctx.restore();if(adjOn)pctx.filter=fstr();if(!blankTab)pctx.drawImage(cache[view],0,0,VW(view),VH(view));if(flt){drawFloat(pctx);pctx.filter='none';outlineFloat(pctx)}pctx.filter='none';
+function drawPaper(){if(view==='hair3'){drawHairPaper();return}if(view==='eye'){drawEyeFace();return}if(!cache[view])return;if(LC[view]&&!LC[view]._alias)compose(view);const blankTab=!D[view].strokes.length&&!(D[view].auto&&GEN[view]);const k=pc.width/VW(view);pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,VW(view),VH(view));const earShift=()=>{if(view==='ear'&&D.front.j&&D.front.j.ear){const I0=D.ear.strokes.length&&info.ear?info.ear:{cx:200,cy:203};pctx.translate(I0.cx-D.front.j.ear[0],I0.cy-D.front.j.ear[1])}};pctx.save();earShift();if(HEADV.includes(view))faceComposite(pctx,view);if(view==='pupil'&&cache.eye){pctx.globalAlpha=.5;pctx.drawImage(cache.eye,0,0,400,400);pctx.globalAlpha=1;if(!D.pupil.strokes.length&&info.eye){const I=info.eye;pctx.setLineDash([6,6]);pctx.strokeStyle='rgb(176,140,240)';pctx.lineWidth=3;pctx.beginPath();pctx.arc(I.cx,I.cy,I.h*.3,0,7);pctx.stroke();pctx.setLineDash([])}}pctx.restore();if(adjOn)pctx.filter=fstr();if(!blankTab)pctx.drawImage(cache[view],0,0,VW(view),VH(view));if(flt){drawFloat(pctx);pctx.filter='none';outlineFloat(pctx)}pctx.filter='none';
  if(lasso&&lasso.length>1){pctx.setLineDash([6,5]);pctx.strokeStyle='#ff3d7f';pctx.lineWidth=2;pctx.beginPath();pctx.moveTo(...lasso[0]);for(const q of lasso)pctx.lineTo(...q);pctx.stroke();pctx.setLineDash([])}
  const V=D[view];if(!V.strokes.length&&!(V.auto&&GEN[view])){const gd=guideFor(view,[176,140,240]);if(gd){pctx.drawImage(gd,0,0,VW(view),VH(view));pctx.drawImage(gd,1,0,VW(view),VH(view))}}
  pctx.save();earShift();EDIT=true;if(KEYV[view]||(HEADV.includes(view)&&view!=='hback'))feat(pctx,'front',null,0,200,240,1,VIS.rest);EDIT=false;pctx.restore();
@@ -1351,7 +1351,13 @@ function drawPaper(){if(view==='hair3'){drawHairPaper();return}if(!cache[view])r
   pctx.font='800 13px Nunito,sans-serif';pctx.fillStyle='#ff3d7f';pctx.textAlign='center';pctx.fillText(alabel(V,p),p[0],p[1]-34)});
  if(tool==='part')for(const s of V.strokes)if(s.img){pctx.setLineDash([6,5]);pctx.strokeStyle=s===sel?'#ff3d7f':'#2337ff88';pctx.lineWidth=2;pctx.strokeRect(s.x,s.y,s.w,s.h);pctx.setLineDash([])}}
 const ro1=new ResizeObserver(()=>{if(paper.getBoundingClientRect().width<2)return;sizeCanvas(pc);drawPaper()});ro1.observe(paper);
-const loc=e=>{const r=pc.getBoundingClientRect();return[Math.round((e.clientX-r.left)/r.width*VW(view)*10)/10,Math.round((e.clientY-r.top)/r.height*VH(view)*10)/10]};
+const EYEZ=2.3;let EYESIDE=0;
+const eyeGeo=()=>{const E=D.front.eyes||[],a=E[0]||[170,220],b=E[1]||[230,220];return{a,b,C:[(a[0]+b[0])/2,(a[1]+b[1])/2],u:.15*D.eyeSize}};
+const loc=e=>{const r=pc.getBoundingClientRect();const p=[Math.round((e.clientX-r.left)/r.width*VW(view)*10)/10,Math.round((e.clientY-r.top)/r.height*VH(view)*10)/10];
+ if(view!=='eye')return p;const g=eyeGeo(),h=[(p[0]-200)/EYEZ+g.C[0],(p[1]-200)/EYEZ+g.C[1]];
+ if(e.type==='pointerdown')EYESIDE=Math.hypot(h[0]-g.b[0],h[1]-g.b[1])<Math.hypot(h[0]-g.a[0],h[1]-g.a[1])?1:0;
+ const A=EYESIDE?g.b:g.a,dx=(h[0]-A[0])/g.u*(EYESIDE?-1:1);return[Math.round((200+dx)*10)/10,Math.round((200+(h[1]-A[1])/g.u)*10)/10]};
+const sizeNow=()=>+$('size').value/(view==='eye'?.15*D.eyeSize*EYEZ:1);
 // ---- drawing tools ----
 const anchors=V=>[...(V.eyes||[]).filter(Boolean),...(V.nose?[V.nose]:[]),...(V.mouth?[V.mouth]:[]),...Object.values(V.j||{})];
 const alabel=(V,p)=>{if(p===V.mouth)return'mouth';if(p===V.nose)return'nose';for(const k in V.j||{})if(V.j[k]===p)return k.replace(/L$/,' (left)').replace(/R$/,' (right)');return'eye'};
@@ -1425,7 +1431,7 @@ paper.addEventListener('pointerdown',e=>{paper.setPointerCapture(e.pointerId);co
  if(tool==='lasso'){lasso=[p];return}
  if(tool==='smudge'||tool==='blur'||tool==='special'){snap();last=p;rast=true;if(tool==='special'&&spMode!=='warp'){clearInterval(spT);spT=setInterval(()=>{if(rast){smear(last,'special');drawPaper()}},45)}return}
  snap();const La=actL(view),useB=tool==='pen'&&BRUSH!=='basic',pr=e.pointerType==='pen'?(e.pressure||.5):1;bT0=performance.now();
- cur=useB?{b:BRUSH,c:color,s:+$('size').value,o:+$('bop').value,sd:(Math.random()*1e9)|0,L:La,p:[[p[0],p[1],pr,0]]}:{c:color,s:+$('size').value,L:La,p:[p]};if(tool==='eraser'){cur.e=1;V.strokes.push(cur)}
+ cur=useB?{b:BRUSH,c:color,s:sizeNow(),o:+$('bop').value,sd:(Math.random()*1e9)|0,L:La,p:[[p[0],p[1],pr,0]]}:{c:color,s:sizeNow(),L:La,p:[p]};if(tool==='eraser'){cur.e=1;V.strokes.push(cur)}
  cur.fn=mirFns();cur.ms=cur.fn.map((fn,i)=>{const q=fn(p),m=useB?{b:cur.b,c:cur.c,s:cur.s,o:cur.o,sd:cur.sd+i+1,L:La,p:[[q[0],q[1],pr,0]]}:{c:cur.c,s:cur.s,L:La,p:[q]};if(cur.e){m.e=1;V.strokes.push(m)}return m});
  if(useB)liveStart();drawPaper()});
 paper.addEventListener('pointermove',e=>{const p=loc(e);
@@ -1563,6 +1569,16 @@ function drawTopPaper(){const F=info.front,g=TOPG,th=HA*Math.PI/180,pp=HT*Math.P
  const n=pr([0,.15,1.08]);if(n[2]>0){pctx.fillStyle='#d98a62';pctx.beginPath();pctx.arc(n[0],n[1],g.R*.08,0,7);pctx.fill()}
  for(const sd of [-1,1]){const e=ear(sd);if(e[2]>=0){pctx.fillStyle=skin;pctx.beginPath();pctx.arc(e[0],e[1],g.R*.2,0,7);pctx.fill();pctx.stroke()}}
  drawHair(pctx,HA,HT,true,HLIVE,g)}
+function drawEyeFace(){const k=pc.width/400;pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,400,400);const g=eyeGeo();
+ pctx.save();pctx.translate(200,200);pctx.scale(EYEZ,EYEZ);pctx.translate(-g.C[0],-g.C[1]);
+ if(cache.front){pctx.globalAlpha=.9;pctx.drawImage(cache.front,0,0,400,400);pctx.globalAlpha=1}
+ const has=D.eye.strokes.length>0||cur;
+ [g.a,g.b].forEach((A,i)=>{pctx.save();pctx.translate(A[0],A[1]);pctx.scale(i?-g.u:g.u,g.u);pctx.translate(-200,-200);
+  if(D.eye.strokes.length&&cache.eye)pctx.drawImage(cache.eye,0,0,400,400);
+  if(cur&&!cur.e){pctx.strokeStyle=pctx.fillStyle=cur.c;pctx.lineWidth=cur.s;pctx.lineCap=pctx.lineJoin='round';pctx.beginPath();pctx.moveTo(cur.p[0][0],cur.p[0][1]);for(const q of cur.p)pctx.lineTo(q[0],q[1]);if(cur.p.length===1){pctx.arc(cur.p[0][0],cur.p[0][1],cur.s/2,0,7);pctx.fill()}else pctx.stroke()}
+  pctx.restore();if(!has){pctx.save();pctx.globalAlpha=.9;dotGuide(pctx,'eye',A[0],A[1],1);pctx.restore()}});
+ pctx.restore();
+ pctx.fillStyle='#8b93a7';pctx.font='700 14px Nunito,sans-serif';pctx.textAlign='center';pctx.fillText('Draw one eye; the other side copies it as you draw.',200,22)}
 function drawHairPaper(){const k=pc.width/400;pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,400,400);pctx.fillStyle='#ece6d8';pctx.fillRect(0,0,400,400);const F=info.front;if(!F||!SL.arm||!D.torso)return;if(HT>0){drawTopPaper();return}
  const a=((HA%360)+540)%360-180,mir=a<0,jt=torsoJoints(Math.abs(a)),nl=[mir?-jt.neck[0]:jt.neck[0],jt.neck[1]],hn=D.front.j.neck,hs=D.rig.head;
  pctx.save();pctx.translate(HC0[0],HC0[1]);pctx.scale(HZ,HZ);pctx.translate(-F.cx,-F.cy);pctx.translate(hn[0],hn[1]);pctx.scale(1/hs,1/hs);pctx.translate(-nl[0],-nl[1]);
