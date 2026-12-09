@@ -49,8 +49,8 @@ button.rec{background:#e5143c;border-color:#e5143c;color:#fff}
 label{display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:14px}
 input[type=range]{accent-color:var(--pink);width:110px}
 input[type=color]{width:36px;height:36px;border:0;padding:0;background:none}
-.paper{position:relative;aspect-ratio:1;width:100%;max-width:520px;margin:0 auto;border-radius:14px;background:#fffdf7;background-image:linear-gradient(#e9eefc 1px,transparent 1px),linear-gradient(90deg,#e9eefc 1px,transparent 1px);background-size:25px 25px;border:1.5px solid var(--line);touch-action:none;overflow:hidden}
-.paper.blank{background-image:none;background-color:#fff}
+.paper{position:relative;aspect-ratio:1;width:100%;max-width:520px;margin:0 auto;border-radius:14px;background:#ece6d8;background-image:linear-gradient(#d9d1bf 1px,transparent 1px),linear-gradient(90deg,#d9d1bf 1px,transparent 1px);background-size:25px 25px;border:1.5px solid var(--line);touch-action:none;overflow:hidden}
+.paper.blank{background-image:none;background-color:#ece6d8}
 .hline{position:absolute;left:0;right:0;top:50%;border-top:1.5px dashed #2337ff55;pointer-events:none}
 .mline{position:absolute;top:0;bottom:0;left:50%;margin-left:-1.5px;border-left:3px dashed #ff3d7f;pointer-events:none;z-index:2}
 .paper.wide{aspect-ratio:16/9;max-width:none}
@@ -1558,11 +1558,11 @@ function drawTopPaper(){const F=info.front,g=TOPG,th=HA*Math.PI/180,pp=HT*Math.P
  const n=pr([0,.15,1.08]);if(n[2]>0){pctx.fillStyle='#d98a62';pctx.beginPath();pctx.arc(n[0],n[1],g.R*.08,0,7);pctx.fill()}
  for(const sd of [-1,1]){const e=ear(sd);if(e[2]>=0){pctx.fillStyle=skin;pctx.beginPath();pctx.arc(e[0],e[1],g.R*.2,0,7);pctx.fill();pctx.stroke()}}
  drawHair(pctx,HA,HT,true,HLIVE,g)}
-function drawHairPaper(){const k=pc.width/400;pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,400,400);pctx.fillStyle='#fff';pctx.fillRect(0,0,400,400);const F=info.front;if(!F||!SL.arm||!D.torso)return;if(HT>0){drawTopPaper();return}
+function drawHairPaper(){const k=pc.width/400;pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,400,400);pctx.fillStyle='#ece6d8';pctx.fillRect(0,0,400,400);const F=info.front;if(!F||!SL.arm||!D.torso)return;if(HT>0){drawTopPaper();return}
  const a=((HA%360)+540)%360-180,mir=a<0,jt=torsoJoints(Math.abs(a)),nl=[mir?-jt.neck[0]:jt.neck[0],jt.neck[1]],hn=D.front.j.neck,hs=D.rig.head;
  pctx.save();pctx.translate(HC0[0],HC0[1]);pctx.scale(HZ,HZ);pctx.translate(-F.cx,-F.cy);pctx.translate(hn[0],hn[1]);pctx.scale(1/hs,1/hs);pctx.translate(-nl[0],-nl[1]);
  const P0=restPose();P0.pitch=0;drawPuppet(pctx,HA,[mir?-1e3:1e3,-200].map((v,i)=>i?v:0),1,VIS.rest,P0);pctx.restore();
- if(!D.hair3.strokes.length&&!HLIVE){pctx.fillStyle='#8b93a7';pctx.font='700 15px Nunito,sans-serif';pctx.textAlign='center';pctx.fillText('Draw hair round the head. Turn it to draw the sides and back.',200,22)}}
+ if(!D.hair3.strokes.length&&!HLIVE){pctx.fillStyle='#8b93a7';pctx.font='700 15px Nunito,sans-serif';pctx.textAlign='center';pctx.fillText('Draw hair round the head.',200,22)}}
 const hairPt=e=>{const r=pc.getBoundingClientRect();return[(e.clientX-r.left)/r.width*400,(e.clientY-r.top)/r.height*400]};
 paper.addEventListener('pointerdown',e=>{if(e.target.closest&&e.target.closest('#hairRow')){e.stopImmediatePropagation();return}if(view!=='hair3')return;e.stopImmediatePropagation();paper.setPointerCapture(e.pointerId);const p=hairPt(e);
  if(tool==='eraser'){hairErase(p);return}const st={c:color,s:+$('size').value,p:[hair3D(p)]};HLIVE=[st];if(MIRROR!=='off')HLIVE.push({c:st.c,s:st.s,p:[[-st.p[0][0],st.p[0][1],st.p[0][2]]]});drawPaper()},true);
