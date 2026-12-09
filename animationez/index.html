@@ -188,7 +188,7 @@ select option{background:#1b1838;color:#f6f4ff}
       <button id="g_head" aria-pressed="true">Head</button><button id="g_face" aria-pressed="false">Face</button><button id="v_torso" aria-pressed="false">Body</button><button id="v_arm" aria-pressed="false">Arms</button><button id="v_hand" aria-pressed="false">Hands</button><button id="v_leg" aria-pressed="false">Legs</button><button id="v_footS" aria-pressed="false">Shoes</button><button id="v_bg" aria-pressed="false">Backdrop</button>
       <button id="v_q" hidden></button><button id="v_side" hidden></button><button id="v_qb" hidden></button><button id="v_back" hidden></button><button id="v_top" hidden></button><button id="v_handS" hidden></button>
     </div>
-    <div class="seg parts sub" id="subHead" role="group" aria-label="Head part"><button id="v_front" aria-pressed="true">Shape</button><button id="v_face" aria-pressed="false">Skin</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Top</button></div>
+    <div class="seg parts sub" id="subHead" role="group" aria-label="Head part"><button id="v_front" aria-pressed="true">Head</button><button id="v_face" aria-pressed="false" hidden>Skin</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Top</button></div>
     <div class="seg parts sub" id="subFace" role="group" aria-label="Face part" hidden><button id="v_eye" aria-pressed="false">Eyes</button><button id="v_pupil" aria-pressed="false">Pupils</button><button id="v_nose" aria-pressed="false">Nose</button><button id="v_mouth" aria-pressed="false">Mouth</button></div>
     <p class="hint" id="hint"></p>
     <div class="row"><div class="seg" role="group" aria-label="Tool" id="tools"></div><button id="undo">Undo</button><button id="mirB" aria-pressed="true">Mirror: on</button></div>
@@ -977,7 +977,7 @@ function faceComposite(x,cur){const drawn=v=>D[v]&&D[v].strokes.length>0;
    x.save();x.translate(2*cx-ej[0],ej[1]);x.scale(-1,1);x.translate(-I.cx,-I.cy);x.drawImage(c,0,0,400,400);x.restore()});
  part('front',whole);
  if(cur==='hback')return;
- part('face',whole)}
+}
 function dotGuide(x,kind,cx,cy,kx){x.save();x.setLineDash([3,4]);x.strokeStyle='#8b93a7';x.lineWidth=2;x.beginPath();
  if(kind==='eye'){const r=14*D.eyeSize;x.ellipse(cx,cy,r*kx,r*1.15,0,0,7)}else if(kind==='mouth'){x.moveTo(cx-24*kx,cy-3);x.quadraticCurveTo(cx,cy+12,cx+24*kx,cy-3)}else{x.moveTo(cx+2,cy-18);x.lineTo(cx-7*kx,cy+5);x.lineTo(cx+6*kx,cy+7)}
  x.stroke();x.restore()}
@@ -1131,7 +1131,7 @@ function render(x,ang,lx,ly,blink,m){const F=info.front;if(!F||!cache.front)retu
  // everything painted on the head goes on a surface layer, then gets trimmed to the head shape
  const sc=SURF.getContext('2d');sc.setTransform(1,0,0,1,0,0);sc.clearRect(0,0,800,800);sc.setTransform(2,0,0,2,0,0);
  sc.save();sc.translate(0,cy+F.h/2*Math.sin(pitch)*.85);sc.scale(1,Math.cos(pitch));sc.translate(0,-cy);
- if(mine('face')){const J=jawTex(cy,R);if(J)wrapTex(sc,J,th,cx,R);wrapTex(sc,cache.face,th,cx,R);if(J)wrapTex(sc,J._side,th,cx,R)}if(mine('hback'))wrapTex(sc,cache.hback,th+Math.PI,cx,R);if(mine('face')){const J=jawTex(cy,R);if(J){wrapTex(sc,J._back,th+Math.PI,cx,R);}}
+ if(mine('hback'))wrapTex(sc,cache.hback,th+Math.PI,cx,R);
  const lyS=cy+(ly-cy-F.h/2*Math.sin(pitch)*.85)/Math.max(.5,Math.cos(pitch));
  (D.front.eyes||[]).forEach((e,i)=>{if(!e)return;const b=onBall(e[0],e[1]);if(b.k>.04)eye(sc,b.X,b.Y,lx,lyS,blink,b.kx,i===1)});
  if(D.front.nose){const b=onBall(...D.front.nose);if(b.k>.04)nose(sc,b.X,b.Y,b.kx)}
@@ -1449,7 +1449,7 @@ $('pal').innerHTML=PAL.map(c=>`<button class="sw" style="background:${c}" data-c
 const setColor=(c,fromWheel)=>{color=c;document.querySelectorAll('.sw').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===c));if(!fromWheel&&WHEEL)WHEEL.set(c);if(!fromWheel&&tool!=='pen'&&tool!=='fill'&&tool!=='text')setTool('pen')};
 $('pal').addEventListener('click',e=>{const b=e.target.closest('.sw');if(b)setColor(b.dataset.c)});
 $('pick').addEventListener('input',e=>setColor(e.target.value));
-const HINTS={front:'Head · Shape: draw the shape of the head with its outline. The shape stays still when the head turns.',
+const HINTS={front:'Head: draw the head. The face is made from the Face parts (eyes, pupils, nose, mouth), which turn with the head.',
  face:'Head · Skin: the skin (and any fringe or cheeks) that turns with the head when it turns.',
  hback:'Back of head: what you see from behind.',
  ear:'Head · Ears: draw one ear. The other one copies it.',
