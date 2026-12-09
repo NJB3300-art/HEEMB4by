@@ -188,7 +188,8 @@ select option{background:#1b1838;color:#f6f4ff}
       <button id="g_head" aria-pressed="true">Head</button><button id="g_face" aria-pressed="false">Face</button><button id="v_torso" aria-pressed="false">Body</button><button id="v_arm" aria-pressed="false">Arms</button><button id="v_hand" aria-pressed="false">Hands</button><button id="v_leg" aria-pressed="false">Legs</button><button id="v_footS" aria-pressed="false">Shoes</button><button id="v_bg" aria-pressed="false">Backdrop</button>
       <button id="v_q" hidden></button><button id="v_side" hidden></button><button id="v_qb" hidden></button><button id="v_back" hidden></button><button id="v_top" hidden></button><button id="v_handS" hidden></button>
     </div>
-    <div class="seg parts sub" id="subHead" role="group" aria-label="Head part"><button id="v_front" aria-pressed="true">Head</button><button id="v_face" aria-pressed="false" hidden>Skin</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Top</button></div>
+    <div class="row" id="hairRow" hidden><label>Turn the head <input type="range" id="hairTurn" min="-180" max="180" step="1" value="0"></label><span id="hairTV" class="note">0°</span><button id="hairUndo">Undo hair</button><button id="hairClear">Clear hair</button></div>
+    <div class="seg parts sub" id="subHead" role="group" aria-label="Head part"><button id="v_front" aria-pressed="true">Head</button><button id="v_hair3" aria-pressed="false">Hair</button><button id="v_face" aria-pressed="false" hidden>Skin</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Top</button></div>
     <div class="seg parts sub" id="subFace" role="group" aria-label="Face part" hidden><button id="v_eye" aria-pressed="false">Eyes</button><button id="v_pupil" aria-pressed="false">Pupils</button><button id="v_nose" aria-pressed="false">Nose</button><button id="v_mouth" aria-pressed="false">Mouth</button></div>
     <p class="hint" id="hint"></p>
     <div class="row"><div class="seg" role="group" aria-label="Tool" id="tools"></div><button id="undo">Undo</button><button id="mirB" aria-pressed="true">Mirror: on</button></div>
@@ -947,6 +948,7 @@ function noBun(){const S=D.htop&&D.htop.strokes;if(S&&S.length===3&&S[0].c===HR&
 noBun();
 function splitHead(){if(D.front&&D.face&&!D.face.strokes.length&&D.front.strokes.length>2&&D.front.strokes[0].s===254&&D.front.strokes[1]&&D.front.strokes[1].s===5){D.face.strokes=D.front.strokes.slice(2);D.front.strokes=D.front.strokes.slice(0,2);return true}return false}
 splitHead();
+if(!D.hair3)D.hair3={eyes:[],mouth:null,strokes:[]};
 // fix saved heads that still have the old, too-long face skin (it covered the neck)
 for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if(k.c===SK&&k.s===206&&k.p&&k.p.length===2&&k.p[0][1]===248){k.s=194;k.p=[[200,236]]}});
 if(D.bg&&!D.bg.blank0){if(D.bg.strokes.length===7&&D.bg.strokes[0].c==='#8fd3ff')D.bg.strokes=[];D.bg.blank0=1}
@@ -957,7 +959,7 @@ let DB=null,UID=null;const dirty=new Set();let saveT;
 function save(v){try{localStorage.setItem('doodle-puppet-v6',JSON.stringify(D))}catch(e){}if(v)dirty.add(v);clearTimeout(saveT);saveT=setTimeout(flush,900)}
 function flush(){if(!DB)return;for(const v of dirty)DB.collection('data/users/'+UID).doc('v6view_'+v).set({json:JSON.stringify(D[v])}).catch(()=>{});
  DB.collection('data/users/'+UID).doc('v6meta').set({eyeSize:D.eyeSize,rig:D.rig,blankStart:D.blankStart||0}).catch(()=>{});dirty.clear()}
-let BRUSH='basic',LIVE=null,bT0=0,WHEEL=null;const escH=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let HA=0,HLIVE=null;let BRUSH='basic',LIVE=null,bT0=0,WHEEL=null;const escH=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 let view='front',tool='pen',color='#17142b',drag=null,cur=null,sel=null;
 const cache={},info={},IMG={},GEN={};let back=document.createElement('canvas'),widthTab=[];
 
@@ -1113,6 +1115,18 @@ const polished=v=>D[v]&&(!D[v].auto||D[v].strokes.length>0);
 // around it as if painted on a ball (sliding and narrowing toward the edges, hidden past them), the Back of head layer comes
 // round from behind, ears ride the sides, and the Top piece shifts with depth. Works all the way round, plus looking up/down.
 const SURF=document.createElement('canvas');SURF.width=SURF.height=800;let PITCH=0;
+// Hair is stored as 3D points around the head (x right, y down, z toward you, 1 = head radius).
+// Every frame it is turned with the head and drawn as plain flat strokes: the parts behind the head
+// are drawn before the head and body, the parts in front after the face, so it never cuts through.
+function drawHair(x,ang,pitchDeg,front,extra){const H=D.hair3,F=info.front;if(!F)return;const all=extra?H.strokes.concat(extra):H.strokes;if(!all.length)return;
+ const cx=F.cx,cy=F.cy,R=F.w/2*.97,Ry=F.h/2*.97,th=ang*Math.PI/180,pp=pitchDeg*Math.PI/180,c=Math.cos(th),s=Math.sin(th),cp=Math.cos(pp),sp=Math.sin(pp);
+ const pr=P=>{const X=P[0]*c+P[2]*s,Z0=P[2]*c-P[0]*s,Y=P[1]*cp+Z0*sp,Z=Z0*cp-P[1]*sp;return[cx+R*X,cy+Ry*Y,Z]};
+ x.save();x.lineCap=x.lineJoin='round';
+ for(const k of all){x.strokeStyle=x.fillStyle=k.c;x.lineWidth=k.s;const q=k.p.map(pr),ok=z=>front?z>=0:z<0;
+  if(q.length===1){if(ok(q[0][2])){x.beginPath();x.arc(q[0][0],q[0][1],k.s/2,0,7);x.fill()}continue}
+  x.beginPath();for(let i=1;i<q.length;i++){let A=q[i-1],B=q[i];const a=ok(A[2]),b=ok(B[2]);if(!a&&!b)continue;
+   if(a!==b){const t=A[2]/(A[2]-B[2]),M=[A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t];if(a)B=M;else A=M}x.moveTo(A[0],A[1]);x.lineTo(B[0],B[1])}x.stroke()}
+ x.restore()}
 function wrapTex(c,src,th,cx,R,lim){lim=lim||1;for(let i=0;i<400;i++){const u0=Math.max(-lim,(i-cx)/R),u1=Math.min(lim,(i+1-cx)/R);if(u1<=u0)continue;const p0=Math.asin(u0)+th,p1=Math.asin(u1)+th;if(Math.cos(p0)<=0&&Math.cos(p1)<=0)continue;
  const X0=cx+R*Math.sin(p0),X1=cx+R*Math.sin(p1),a=Math.min(X0,X1),w=Math.abs(X1-X0);c.drawImage(src,i*2,0,2,800,a-.3,0,w+.6,400)}}
 // jaw: below the mouth line the front half of the head is skin, so turning never shows hair under the chin
@@ -1138,7 +1152,7 @@ function render(x,ang,lx,ly,blink,m){const F=info.front;if(!F||!cache.front)retu
  if(D.front.mouth){const b=onBall(...D.front.mouth);if(b.k>.04)mouth(sc,b.X,b.Y,b.kx,m)}
  sc.restore();sc.setTransform(1,0,0,1,0,0);sc.globalCompositeOperation='destination-in';sc.drawImage(cache.front,0,0);sc.globalCompositeOperation='source-over';
  x.drawImage(SURF,0,0,400,400);
- ears.filter(e=>e.k>=0).forEach(drawEar)}
+ ears.filter(e=>e.k>=0).forEach(drawEar);drawHair(x,ang,PITCH,true,HLIVE)}
 // ===== jointed puppet =====
 // Arms and legs are drawn (or imported) in one piece and sliced at the elbow/knee, each slice keeping a round cap so bends look joined.
 // Hands are sliced into a palm and five finger bones that curl from the knuckles. Torso + waist is one piece.
@@ -1284,6 +1298,9 @@ function drawPuppet(x,ang,lookW,blink,m,P){const a=((ang%360)+540)%360-180,mir=a
  const arms={};if(behind)arms.R=up(()=>armDraw('R'));
  const legs={};for(const sd of order){const dimL=behind&&sd==='R',g0=drawLimb(x,'leg',sd,jt['hip'+sd],P['leg'+sd],t,dimL,true);drawFoot(x,g0.end,t,g0.mx,dimL);legs[sd]=drawLimb(x,'leg',sd,jt['hip'+sd],P['leg'+sd],t,dimL)}
  x.save();x.rotate(LN);
+ // hair behind the head goes behind the body too
+ if(D.hair3&&(D.hair3.strokes.length||HLIVE)&&D.front.j){const hn0=D.front.j.neck,hs0=D.rig.head,nk0=jt.neck,ha0=((a+(P.headYaw||0))%360+540)%360-180;
+  x.save();x.translate(nk0[0],nk0[1]);x.rotate(P.headTilt||0);if(mir)x.scale(-1,1);x.scale(hs0,hs0);x.translate(-hn0[0],-hn0[1]);drawHair(x,ha0,P.pitch!==undefined?P.pitch:PITCH,false,HLIVE);x.restore()}
  // torso + waist
  // torso: one constant shape (your front torso). The shirt, collar, belt and buckle wrap round it like the face does on the
  // head, the back comes round from behind, and the body narrows smoothly toward the side view. No swapping, no doubling.
@@ -1315,7 +1332,7 @@ function solveIK(kind,side,t,base,target){const g=limbGeo(kind,side,t),dx=target
 // sketchbook
 const pc=$('pc'),pctx=pc.getContext('2d'),paper=$('paper');
 function sizeCanvas(c){const r=c.getBoundingClientRect(),k=devicePixelRatio||1;c.width=Math.max(1,r.width*k);c.height=Math.max(1,r.height*k);return[r.width,r.height,k]}
-function drawPaper(){if(!cache[view])return;if(LC[view]&&!LC[view]._alias)compose(view);const blankTab=!D[view].strokes.length&&!(D[view].auto&&GEN[view]);const k=pc.width/VW(view);pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,VW(view),VH(view));const earShift=()=>{if(view==='ear'&&D.front.j&&D.front.j.ear){const I0=D.ear.strokes.length&&info.ear?info.ear:{cx:200,cy:203};pctx.translate(I0.cx-D.front.j.ear[0],I0.cy-D.front.j.ear[1])}};pctx.save();earShift();if(HEADV.includes(view))faceComposite(pctx,view);if(view==='pupil'&&cache.eye){pctx.globalAlpha=.5;pctx.drawImage(cache.eye,0,0,400,400);pctx.globalAlpha=1;if(!D.pupil.strokes.length&&info.eye){const I=info.eye;pctx.setLineDash([6,6]);pctx.strokeStyle='rgb(176,140,240)';pctx.lineWidth=3;pctx.beginPath();pctx.arc(I.cx,I.cy,I.h*.3,0,7);pctx.stroke();pctx.setLineDash([])}}pctx.restore();if(adjOn)pctx.filter=fstr();if(!blankTab)pctx.drawImage(cache[view],0,0,VW(view),VH(view));if(flt){drawFloat(pctx);pctx.filter='none';outlineFloat(pctx)}pctx.filter='none';
+function drawPaper(){if(view==='hair3'){drawHairPaper();return}if(!cache[view])return;if(LC[view]&&!LC[view]._alias)compose(view);const blankTab=!D[view].strokes.length&&!(D[view].auto&&GEN[view]);const k=pc.width/VW(view);pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,VW(view),VH(view));const earShift=()=>{if(view==='ear'&&D.front.j&&D.front.j.ear){const I0=D.ear.strokes.length&&info.ear?info.ear:{cx:200,cy:203};pctx.translate(I0.cx-D.front.j.ear[0],I0.cy-D.front.j.ear[1])}};pctx.save();earShift();if(HEADV.includes(view))faceComposite(pctx,view);if(view==='pupil'&&cache.eye){pctx.globalAlpha=.5;pctx.drawImage(cache.eye,0,0,400,400);pctx.globalAlpha=1;if(!D.pupil.strokes.length&&info.eye){const I=info.eye;pctx.setLineDash([6,6]);pctx.strokeStyle='rgb(176,140,240)';pctx.lineWidth=3;pctx.beginPath();pctx.arc(I.cx,I.cy,I.h*.3,0,7);pctx.stroke();pctx.setLineDash([])}}pctx.restore();if(adjOn)pctx.filter=fstr();if(!blankTab)pctx.drawImage(cache[view],0,0,VW(view),VH(view));if(flt){drawFloat(pctx);pctx.filter='none';outlineFloat(pctx)}pctx.filter='none';
  if(lasso&&lasso.length>1){pctx.setLineDash([6,5]);pctx.strokeStyle='#ff3d7f';pctx.lineWidth=2;pctx.beginPath();pctx.moveTo(...lasso[0]);for(const q of lasso)pctx.lineTo(...q);pctx.stroke();pctx.setLineDash([])}
  const V=D[view];if(!V.strokes.length&&!(V.auto&&GEN[view])){const gd=guideFor(view,[176,140,240]);if(gd){pctx.drawImage(gd,0,0,VW(view),VH(view));pctx.drawImage(gd,1,0,VW(view),VH(view))}}
  pctx.save();earShift();EDIT=true;if(KEYV[view]||(HEADV.includes(view)&&view!=='hback'))feat(pctx,'front',null,0,200,240,1,VIS.rest);EDIT=false;pctx.restore();
@@ -1449,7 +1466,7 @@ $('pal').innerHTML=PAL.map(c=>`<button class="sw" style="background:${c}" data-c
 const setColor=(c,fromWheel)=>{color=c;document.querySelectorAll('.sw').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===c));if(!fromWheel&&WHEEL)WHEEL.set(c);if(!fromWheel&&tool!=='pen'&&tool!=='fill'&&tool!=='text')setTool('pen')};
 $('pal').addEventListener('click',e=>{const b=e.target.closest('.sw');if(b)setColor(b.dataset.c)});
 $('pick').addEventListener('input',e=>setColor(e.target.value));
-const HINTS={front:'Head: draw the head. The face is made from the Face parts (eyes, pupils, nose, mouth), which turn with the head.',
+const HINTS={hair3:'Hair: draw hair round the head. Turn the head with the slider to draw the sides and back; the hair turns with the head and never cuts through it.',front:'Head: draw the head. The face is made from the Face parts (eyes, pupils, nose, mouth), which turn with the head.',
  face:'Head · Skin: the skin (and any fringe or cheeks) that turns with the head when it turns.',
  hback:'Back of head: what you see from behind.',
  ear:'Head · Ears: draw one ear. The other one copies it.',
@@ -1511,12 +1528,36 @@ function drawStrip(){const c=$('vstrip'),r=c.getBoundingClientRect();if(!r.width
   x.fillStyle=getComputedStyle(c).color;x.font='800 13px Nunito,sans-serif';x.textAlign='center';x.fillText(LBL[v],cw*i+cw/2,r.height-6)})}
 const rigKey=v=>({face:'head',hback:'head',ear:'head',htop:'head',torso:'torso',torsoS:'torso',torsoB:'torso',handS:'hand',arm:'arm',hand:'hand',leg:'leg',foot:'foot',footS:'foot',front:'head',side:'head',q:'head',qb:'head',back:'head'})[v];
 $('rigS').oninput=e=>{const rk=rigKey(view);if(rk){D.rig[rk]=+e.target.value;drawTurn()}};$('rigS').onchange=()=>save();
-function setView(v){if(flt)placeFloat();lasso=null;view=v;setTimeout(drawLayers,0);if(typeof groupUI==='function')setTimeout(groupUI,0);for(const n of VIEWS)$('v_'+n).setAttribute('aria-pressed',n===v);paper.classList.toggle('wide',v==='bg');paper.classList.toggle('tall',BODY.includes(v));
+function setView(v){if(flt)placeFloat();lasso=null;view=v;$('v_hair3').setAttribute('aria-pressed',v==='hair3');$('hairRow').hidden=v!=='hair3';setTimeout(drawLayers,0);if(typeof groupUI==='function')setTimeout(groupUI,0);for(const n of VIEWS)$('v_'+n).setAttribute('aria-pressed',n===v);paper.classList.toggle('wide',v==='bg');paper.classList.toggle('tall',BODY.includes(v));
  $('guide').hidden=true;$('regen').hidden=true;{const rk=rigKey(v);$('rigL').hidden=!rk;if(rk)$('rigS').value=D.rig[rk]}$('guide').style.top=v==='mouth'?'50%':(D.front.eyes[0]?D.front.eyes[0][1]/VH(v)*100:24)+'%';$('vstrip').hidden=v!=='mouth';
  if(tool==='anchor'&&!(['front','side','q'].includes(v)||PARTS.includes(v)))setTool('pen');sel=null;updHint();sizeCanvas(pc);drawPaper()}
 for(const n of VIEWS)$('v_'+n).onclick=()=>setView(n);
+$('v_hair3').onclick=()=>setView('hair3');
+// the Hair page shows the whole head down to the neck and shoulders; turn it with the slider and draw hair round it
+const HZ=.62,HC0=[200,150];
+const hairView=()=>{const F=info.front;return F?{F,R:F.w/2*.97,Ry:F.h/2*.97}:null};
+const toHead=p=>{const F=info.front;return[(p[0]-HC0[0])/HZ+F.cx,(p[1]-HC0[1])/HZ+F.cy]};
+function hair3D(p){const V=hairView(),q=toHead(p),u=(q[0]-V.F.cx)/V.R,v=(q[1]-V.F.cy)/V.Ry,r2=u*u+v*v,L=1.07,z=r2<L*L?Math.sqrt(L*L-r2):0,th=HA*Math.PI/180,c=Math.cos(th),s=Math.sin(th);
+ return[+(u*c-z*s).toFixed(3),+v.toFixed(3),+(u*s+z*c).toFixed(3)]}
+function drawHairPaper(){const k=pc.width/400;pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,400,400);pctx.fillStyle='#fff';pctx.fillRect(0,0,400,400);const F=info.front;if(!F||!SL.arm||!D.torso)return;
+ const a=((HA%360)+540)%360-180,mir=a<0,jt=torsoJoints(Math.abs(a)),nl=[mir?-jt.neck[0]:jt.neck[0],jt.neck[1]],hn=D.front.j.neck,hs=D.rig.head;
+ pctx.save();pctx.translate(HC0[0],HC0[1]);pctx.scale(HZ,HZ);pctx.translate(-F.cx,-F.cy);pctx.translate(hn[0],hn[1]);pctx.scale(1/hs,1/hs);pctx.translate(-nl[0],-nl[1]);
+ const P0=restPose();P0.pitch=0;drawPuppet(pctx,HA,[mir?-1e3:1e3,-200].map((v,i)=>i?v:0),1,VIS.rest,P0);pctx.restore();
+ if(!D.hair3.strokes.length&&!HLIVE){pctx.fillStyle='#8b93a7';pctx.font='700 15px Nunito,sans-serif';pctx.textAlign='center';pctx.fillText('Draw hair round the head. Turn it to draw the sides and back.',200,390)}}
+const hairPt=e=>{const r=pc.getBoundingClientRect();return[(e.clientX-r.left)/r.width*400,(e.clientY-r.top)/r.height*400]};
+paper.addEventListener('pointerdown',e=>{if(view!=='hair3')return;e.stopImmediatePropagation();paper.setPointerCapture(e.pointerId);const p=hairPt(e);
+ if(tool==='eraser'){hairErase(p);return}const st={c:color,s:+$('size').value,p:[hair3D(p)]};HLIVE=[st];if(MIRROR!=='off')HLIVE.push({c:st.c,s:st.s,p:[[-st.p[0][0],st.p[0][1],st.p[0][2]]]});drawPaper()},true);
+paper.addEventListener('pointermove',e=>{if(view!=='hair3')return;e.stopImmediatePropagation();const p=hairPt(e);if(e.buttons&&tool==='eraser'){hairErase(p);return}if(!HLIVE)return;const q=hair3D(p),l=HLIVE[0].p[HLIVE[0].p.length-1];
+ if(Math.hypot(q[0]-l[0],q[1]-l[1],q[2]-l[2])<.02)return;HLIVE[0].p.push(q);if(HLIVE[1])HLIVE[1].p.push([-q[0],q[1],q[2]]);drawPaper()},true);
+const hairUp=e=>{if(view!=='hair3')return;e.stopImmediatePropagation();if(!HLIVE)return;HUNDO.push(JSON.stringify(D.hair3.strokes));D.hair3.strokes.push(...HLIVE);HLIVE=null;save('hair3');drawPaper()};
+paper.addEventListener('pointerup',hairUp,true);paper.addEventListener('pointercancel',hairUp,true);
+const HUNDO=[];
+function hairErase(p){const q=hair3D(p),r=+$('size').value/120+.04,n=D.hair3.strokes.length;const keep=D.hair3.strokes.filter(k=>!k.p.some(P=>Math.hypot(P[0]-q[0],P[1]-q[1],P[2]-q[2])<r));if(keep.length!==n){HUNDO.push(JSON.stringify(D.hair3.strokes));D.hair3.strokes=keep;save('hair3');drawPaper()}}
+$('hairTurn').addEventListener('input',e=>{HA=+e.target.value;$('hairTV').textContent=HA+'°';drawPaper()});
+$('hairUndo').onclick=()=>{const u=HUNDO.pop();if(u){D.hair3.strokes=JSON.parse(u);save('hair3');drawPaper()}};
+let armHC=0;$('hairClear').onclick=e=>{if(Date.now()-armHC>2500){armHC=Date.now();e.target.textContent='Tap again to clear';setTimeout(()=>e.target.textContent='Clear hair',2500);return}armHC=0;e.target.textContent='Clear hair';HUNDO.push(JSON.stringify(D.hair3.strokes));D.hair3.strokes=[];save('hair3');drawPaper()};
 // Head (shape, skin, ears, top) and Face (eyes, pupils, nose, mouth) each open their own small row; the parts underneath are unchanged
-const GRP={head:['front','face','ear','htop','hback'],face:['eye','pupil','nose','mouth']},gLast={head:'front',face:'eye'};
+const GRP={head:['front','hair3','face','ear','htop','hback'],face:['eye','pupil','nose','mouth']},gLast={head:'front',face:'eye'};
 function groupUI(){for(const g in GRP){const on=GRP[g].includes(view);if(on)gLast[g]=view;$('g_'+g).setAttribute('aria-pressed',on);$(g==='head'?'subHead':'subFace').hidden=!on}}
 $('g_head').onclick=()=>setView(gLast.head);$('g_face').onclick=()=>setView(gLast.face);
 $('eyes').value=D.eyeSize;$('eyes').oninput=e=>{D.eyeSize=+e.target.value;save();drawPaper();drawTurn()};
