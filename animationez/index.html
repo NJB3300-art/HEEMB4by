@@ -927,13 +927,14 @@ const RIG0={head:.62,torso:.8,arm:.8,hand:.3,leg:.95,foot:.55};
 const clone=o=>JSON.parse(JSON.stringify(o));
 const HEADP=['front','face','hback','eye','nose','mouth'],EXAMPLE={};for(const v of HEADP)EXAMPLE[v]=clone(SAMPLE[v]);
 SAMPLE.front.strokes=[{c:SK,s:254,p:[[200,206]]},{c:'#1b1b1b',s:5,p:circ(200,206,127,0,360,64)}];for(const v of ['face','hback','eye','nose','mouth'])SAMPLE[v].strokes=[];
+{const isH=c=>c===HR||c==='#2a180f';for(const v of ['front','face','hback'])EXAMPLE[v].strokes=EXAMPLE[v].strokes.filter(q=>!(isH(q.c)&&!(v==='front'&&q.s===254))).map(q=>v==='front'&&isH(q.c)?{...q,c:SK}:q)}
 const EXV=v=>EXAMPLE[v]||SAMPLE[v];
 function blankHead(k){let ch=[];try{if(localStorage.getItem('animEZ-blankHead'+k))return ch}catch(e){}for(const v of HEADP){const st=D[v]&&D[v].strokes;if(st&&st.length&&JSON.stringify(st)===JSON.stringify(EXAMPLE[v].strokes)){D[v].strokes=[];ch.push(v)}}return ch}
-function noHair(k){const ch=[];try{if(localStorage.getItem('animEZ-noHair'+k))return ch}catch(e){}
+function noHair(k){const ch=[];try{if(localStorage.getItem('animEZ-noHair2'+k))return ch}catch(e){}
  const isH=c=>c===HR||c==='#2a180f';
  for(const v of ['front','face','hback']){const st=D[v]&&D[v].strokes;if(!st||!st.length)continue;const n0=JSON.stringify(st);
   D[v].strokes=st.filter(q=>!(isH(q.c)&&!(v==='front'&&q.s===254))).map(q=>v==='front'&&isH(q.c)&&q.s===254?{...q,c:SK}:q);if(JSON.stringify(D[v].strokes)!==n0)ch.push(v)}
- try{localStorage.setItem('animEZ-noHair'+k,'1')}catch(e){}return ch}
+ try{localStorage.setItem('animEZ-noHair2'+k,'1')}catch(e){}return ch}
 const blankDone=k=>{try{localStorage.setItem('animEZ-blankHead'+k,'1')}catch(e){}};
 let D;try{D=JSON.parse(localStorage.getItem('doodle-puppet-v6'))}catch(e){}
 if(!D||!D.front)D={eyeSize:1,...clone(SAMPLE)};for(const v of VIEWS)if(!D[v])D[v]=clone(SAMPLE[v]);if(!('nose' in D.front))D.front.nose=[200,228];D.rig=Object.assign({},RIG0,D.rig||{});
