@@ -882,7 +882,7 @@ const SAMPLE={
  face:{eyes:[],mouth:null,strokes:[{c:SK,s:194,p:[[200,236]]},{c:HR,s:34,p:circ(200,246,104,198,342)},{c:HR,s:30,p:[[200,150],[176,178]]},{c:HR,s:7,p:[[140,190],[174,185]]},{c:HR,s:7,p:[[226,185],[260,190]]},{c:'#ff9a9a',s:26,p:[[138,262]]},{c:'#ff9a9a',s:26,p:[[262,262]]}]},
  hback:{eyes:[],mouth:null,strokes:[{c:'#2a180f',s:5,p:circ(200,120,70,40,140,14)}]},
  ear:{eyes:[],mouth:null,strokes:[{c:SK,s:56,p:[[200,200],[200,206]]},{c:'#1b1b1b',s:4,p:circ(200,203,28,90,270,20)},{c:'#c97b55',s:5,p:circ(202,203,14,-70,200,16)}]},
- htop:{eyes:[],mouth:null,strokes:[{c:HR,s:78,p:[[200,58]]},{c:'#ffd23f',s:16,p:[[166,92],[234,92]]},{c:'#2a180f',s:5,p:circ(200,58,24,200,330,12)}]},
+ htop:{eyes:[],mouth:null,strokes:[]},
  side:{eyes:[[262,192]],mouth:[290,268],j:{neck:[195,322]},strokes:[{c:SK,s:240,p:[[195,210]]},
  {c:SK,s:40,p:[[306,212],[322,230]]},{c:HR,s:52,p:circ(190,200,108,140,330)},{c:'#e8a67c',s:44,p:[[175,218]]},
  {c:'#c97b55',s:5,p:circ(175,218,12,-60,200,16)},{c:'#ff9a9a',s:26,p:[[262,246]]},{c:HR,s:7,p:[[245,163],[275,166]]},{c:'#1b1b1b',s:4,p:circ(195,210,120,-60,240,50)}]},
@@ -915,6 +915,8 @@ if(!D||!D.front)D={eyeSize:1,...clone(SAMPLE)};for(const v of VIEWS)if(!D[v])D[v
 const CHARV=['front','face','hback','ear','htop','eye','nose','mouth','torso','torsoS','torsoB','arm','hand','leg','foot','footS'];
 function blankStart(){if(D.blankStart)return false;for(const v of CHARV)if(D[v])D[v].strokes=[];D.blankStart=1;return true}
 blankStart();
+function noBun(){const S=D.htop&&D.htop.strokes;if(S&&S.length===3&&S[0].c===HR&&S[0].s===78&&S[1].c==='#ffd23f'&&S[1].s===16){D.htop.strokes=[];return true}return false}
+noBun();
 function splitHead(){if(D.front&&D.face&&!D.face.strokes.length&&D.front.strokes.length>2&&D.front.strokes[0].c===HR&&D.front.strokes[0].s===254){D.face.strokes=D.front.strokes.slice(2);D.front.strokes=D.front.strokes.slice(0,2);return true}return false}
 splitHead();
 // fix saved heads that still have the old, too-long face skin (it covered the neck)
@@ -1686,7 +1688,7 @@ const use=n=>window.claude&&window.claude.use?window.claude.use(n).catch(()=>nul
  try{const snap=await db.collection('data/users/'+uid).get();const got={};const tk=[];for(const doc of snap.docs){const v=doc.data();const id=doc.id;if(!v)continue;
    if(id&&id.startsWith('v6view_')&&v.json)got[id.slice(7)]=JSON.parse(v.json);else if(id==='v6meta'){D.blankStart=v.blankStart||0;if(v.eyeSize)D.eyeSize=v.eyeSize;if(v.rig)D.rig=Object.assign({},RIG0,v.rig)}else if(id&&id.startsWith('take_')&&v.json)tk.push(JSON.parse(v.json))}
   DB=db;UID=uid;
-  if(Object.keys(got).length){for(const v in got)if(D[v])D[v]=got[v];if(splitHead()){dirty.add('front');dirty.add('face')}for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if(k.c===SK&&k.s===206&&k.p&&k.p.length===2&&k.p[0][1]===248){k.s=194;k.p=[[200,236]];dirty.add(v)}});if(blankStart())CHARV.forEach(v=>dirty.add(v));for(const v of VIEWS)bake(v);rebuild();drawPaper();$('eyes').value=D.eyeSize}else{VIEWS.forEach(v=>dirty.add(v));flush()}
+  if(Object.keys(got).length){for(const v in got)if(D[v])D[v]=got[v];if(splitHead()){dirty.add('front');dirty.add('face')}if(noBun())dirty.add('htop');for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if(k.c===SK&&k.s===206&&k.p&&k.p.length===2&&k.p[0][1]===248){k.s=194;k.p=[[200,236]];dirty.add(v)}});if(blankStart())CHARV.forEach(v=>dirty.add(v));for(const v of VIEWS)bake(v);rebuild();drawPaper();$('eyes').value=D.eyeSize}else{VIEWS.forEach(v=>dirty.add(v));flush()}
   const known=new Set(tk.map(t=>t.id));for(const t of TAKES)if(!known.has(t.id)){tk.push(t);storeTake(t)}
   TAKES=tk.sort((a,b)=>b.created-a.created);drawTakes()}catch(e){}})();
 }
