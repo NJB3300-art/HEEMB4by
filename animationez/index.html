@@ -188,7 +188,7 @@ select option{background:#1b1838;color:#f6f4ff}
       <button id="g_head" aria-pressed="true">Head</button><button id="g_face" aria-pressed="false">Face</button><button id="v_torso" aria-pressed="false">Body</button><button id="v_arm" aria-pressed="false">Arms</button><button id="v_hand" aria-pressed="false">Hands</button><button id="v_leg" aria-pressed="false">Legs</button><button id="v_footS" aria-pressed="false">Shoes</button><button id="v_bg" aria-pressed="false">Backdrop</button>
       <button id="v_q" hidden></button><button id="v_side" hidden></button><button id="v_qb" hidden></button><button id="v_back" hidden></button><button id="v_top" hidden></button><button id="v_handS" hidden></button>
     </div>
-    <div class="seg parts sub" id="subHead" role="group" aria-label="Head part"><button id="v_front" aria-pressed="true">Head</button><button id="v_face" aria-pressed="false" hidden>Skin</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Top</button></div>
+    <div class="seg parts sub" id="subHead" role="group" aria-label="Head part"><button id="v_front" aria-pressed="true">Shape</button><button id="v_face" aria-pressed="false">Skin</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Top</button></div>
     <div class="seg parts sub" id="subFace" role="group" aria-label="Face part" hidden><button id="v_eye" aria-pressed="false">Eyes</button><button id="v_pupil" aria-pressed="false">Pupils</button><button id="v_nose" aria-pressed="false">Nose</button><button id="v_mouth" aria-pressed="false">Mouth</button></div>
     <p class="hint" id="hint"></p>
     <div class="row"><div class="seg" role="group" aria-label="Tool" id="tools"></div><button id="undo">Undo</button><button id="mirB" aria-pressed="true">Mirror: on</button></div>
@@ -930,7 +930,6 @@ const clone=o=>JSON.parse(JSON.stringify(o));
 const HEADP=['front','face','hback','eye','nose','mouth'],EXAMPLE={};for(const v of HEADP)EXAMPLE[v]=clone(SAMPLE[v]);
 SAMPLE.front.strokes=[{c:SK,s:254,p:[[200,206]]},{c:'#1b1b1b',s:5,p:circ(200,206,127,0,360,64)}];for(const v of ['face','hback','eye','nose','mouth'])SAMPLE[v].strokes=[];
 {const isH=c=>c===HR||c==='#2a180f';for(const v of ['front','face','hback'])EXAMPLE[v].strokes=EXAMPLE[v].strokes.filter(q=>!(isH(q.c)&&!(v==='front'&&q.s===254))).map(q=>v==='front'&&isH(q.c)?{...q,c:SK}:q)}
-EXAMPLE.front.strokes=EXAMPLE.front.strokes.concat(EXAMPLE.face.strokes);EXAMPLE.face.strokes=[];
 const EXV=v=>EXAMPLE[v]||SAMPLE[v];
 function blankHead(k){let ch=[];try{if(localStorage.getItem('animEZ-blankHead'+k))return ch}catch(e){}for(const v of HEADP){const st=D[v]&&D[v].strokes;if(st&&st.length&&JSON.stringify(st)===JSON.stringify(EXAMPLE[v].strokes)){D[v].strokes=[];ch.push(v)}}return ch}
 function noHair(k){const ch=[];try{if(localStorage.getItem('animEZ-noHair2'+k))return ch}catch(e){}
@@ -946,10 +945,8 @@ function blankStart(){if(D.blankStart)return false;for(const v of CHARV)if(D[v])
 blankStart();
 function noBun(){const S=D.htop&&D.htop.strokes;if(S&&S.length===3&&S[0].c===HR&&S[0].s===78&&S[1].c==='#ffd23f'&&S[1].s===16){D.htop.strokes=[];return true}return false}
 noBun();
-function splitHead(){if(D.front&&D.face&&!D.face.strokes.length&&D.front.strokes.length>2&&D.front.strokes[0].c===HR&&D.front.strokes[0].s===254){D.face.strokes=D.front.strokes.slice(2);D.front.strokes=D.front.strokes.slice(0,2);return true}return false}
-// the Head is one drawing now: anything kept on the old separate Skin layer joins the head drawing
-function joinHead(){if(D.front&&D.face&&D.face.strokes.length){const L=D.face.strokes.map(k=>({...k}));D.front.strokes=(D.front.strokes.length?D.front.strokes:clone(SAMPLE.front.strokes)).concat(L);D.face.strokes=[];return true}return false}
-joinHead();
+function splitHead(){if(D.front&&D.face&&!D.face.strokes.length&&D.front.strokes.length>2&&D.front.strokes[0].s===254&&D.front.strokes[1]&&D.front.strokes[1].s===5){D.face.strokes=D.front.strokes.slice(2);D.front.strokes=D.front.strokes.slice(0,2);return true}return false}
+splitHead();
 // fix saved heads that still have the old, too-long face skin (it covered the neck)
 for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if(k.c===SK&&k.s===206&&k.p&&k.p.length===2&&k.p[0][1]===248){k.s=194;k.p=[[200,236]]}});
 if(D.bg&&!D.bg.blank0){if(D.bg.strokes.length===7&&D.bg.strokes[0].c==='#8fd3ff')D.bg.strokes=[];D.bg.blank0=1}
@@ -1116,28 +1113,6 @@ const polished=v=>D[v]&&(!D[v].auto||D[v].strokes.length>0);
 // around it as if painted on a ball (sliding and narrowing toward the edges, hidden past them), the Back of head layer comes
 // round from behind, ears ride the sides, and the Top piece shifts with depth. Works all the way round, plus looking up/down.
 const SURF=document.createElement('canvas');SURF.width=SURF.height=800;let PITCH=0;
-// From the Head drawing make three pictures (once per change):
-//  T: the drawing with its edge band (outline) painted over by that row's colour from just inside the edge, so it can wrap;
-//  B: the back of the head: every row filled with that row's edge colour;
-//  O: the outline itself, which stays still like the head shape does.
-let ONE=null;
-function oneHead(){const c=cache.front;if(!c)return null;if(ONE&&ONE.v===c._ver)return ONE;const W=800,H=800,d=c.getContext('2d').getImageData(0,0,W,H).data,N=W*H,dist=new Float32Array(N);
- for(let i=0;i<N;i++)dist[i]=d[i*4+3]>40?1e9:0;
- for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x;if(!dist[i])continue;let m=dist[i];if(x>0)m=Math.min(m,dist[i-1]+1);if(y>0){m=Math.min(m,dist[i-W]+1);if(x>0)m=Math.min(m,dist[i-W-1]+1.414);if(x<W-1)m=Math.min(m,dist[i-W+1]+1.414)}if(x===0||y===0||x===W-1||y===H-1)m=Math.min(m,1);dist[i]=m}
- for(let y=H-1;y>=0;y--)for(let x=W-1;x>=0;x--){const i=y*W+x;if(!dist[i])continue;let m=dist[i];if(x<W-1)m=Math.min(m,dist[i+1]+1);if(y<H-1){m=Math.min(m,dist[i+W]+1);if(x<W-1)m=Math.min(m,dist[i+W+1]+1.414);if(x>0)m=Math.min(m,dist[i+W-1]+1.414)}dist[i]=m}
- const BAND=16,row=new Array(H).fill(null);
- for(let y=0;y<H;y++){let a=-1,b=-1;for(let x=0;x<W;x++)if(dist[y*W+x]>BAND+2){a=x;break}for(let x=W-1;x>=0;x--)if(dist[y*W+x]>BAND+2){b=x;break}
-  if(a<0)continue;const pa=(y*W+a+3)*4,pb=(y*W+b-3)*4;row[y]=[(d[pa]+d[pb])>>1,(d[pa+1]+d[pb+1])>>1,(d[pa+2]+d[pb+2])>>1]}
- let last=null;for(let y=0;y<H;y++){if(row[y])last=row[y];else if(last)row[y]=last}last=null;for(let y=H-1;y>=0;y--){if(row[y])last=row[y];else if(last)row[y]=last}
- const back=row.slice();{let wy=0,ww=-1;for(let y=0;y<H;y++){let n=0;for(let x=0;x<W;x++)if(dist[y*W+x])n++;if(n>ww){ww=n;wy=y}}for(let y=wy;y<H;y++)if(back[wy])back[y]=back[wy]}
- const mk=()=>{const k=document.createElement('canvas');k.width=W;k.height=H;const g=k.getContext('2d');return[k,g,g.createImageData(W,H)]};
- const [T,tg,ti]=mk(),[Bk,bg,bi]=mk(),[O,og,oi]=mk();
- for(let i=0;i<N;i++){if(!dist[i])continue;const y=(i/W)|0,r=row[y]||[200,160,130],p=i*4,inBand=dist[i]<=BAND;
-  {const q=back[y]||r;bi.data[p]=q[0];bi.data[p+1]=q[1];bi.data[p+2]=q[2];bi.data[p+3]=255}
-  if(inBand){ti.data[p]=r[0];ti.data[p+1]=r[1];ti.data[p+2]=r[2];ti.data[p+3]=255;
-   const df=Math.abs(d[p]-r[0])+Math.abs(d[p+1]-r[1])+Math.abs(d[p+2]-r[2]);if(df>60){oi.data[p]=d[p];oi.data[p+1]=d[p+1];oi.data[p+2]=d[p+2];oi.data[p+3]=d[p+3]}}
-  else{ti.data[p]=d[p];ti.data[p+1]=d[p+1];ti.data[p+2]=d[p+2];ti.data[p+3]=255}}
- tg.putImageData(ti,0,0);bg.putImageData(bi,0,0);og.putImageData(oi,0,0);ONE={v:c._ver,T,B:Bk,O};return ONE}
 function wrapTex(c,src,th,cx,R,lim){lim=lim||1;for(let i=0;i<400;i++){const u0=Math.max(-lim,(i-cx)/R),u1=Math.min(lim,(i+1-cx)/R);if(u1<=u0)continue;const p0=Math.asin(u0)+th,p1=Math.asin(u1)+th;if(Math.cos(p0)<=0&&Math.cos(p1)<=0)continue;
  const X0=cx+R*Math.sin(p0),X1=cx+R*Math.sin(p1),a=Math.min(X0,X1),w=Math.abs(X1-X0);c.drawImage(src,i*2,0,2,800,a-.3,0,w+.6,400)}}
 // jaw: below the mouth line the front half of the head is skin, so turning never shows hair under the chin
@@ -1152,18 +1127,17 @@ function render(x,ang,lx,ly,blink,m){const F=info.front;if(!F||!cache.front)retu
  const ears=[];if(mine('ear')&&D.front.j&&D.front.j.ear){const ey=D.front.j.ear[1]+F.h*.1*Math.sin(pitch);for(const [ph,mr] of [[-Math.PI/2,false],[Math.PI/2,true]]){const p=ph+th;ears.push({X:cx+R*1.01*Math.sin(p),Y:ey,mr,k:Math.cos(p)})}}
  const drawEar=e=>{const I=info.ear;x.save();x.translate(e.X,e.Y);x.scale(e.mr?-1:1,1);x.translate(-I.cx,-I.cy);x.drawImage(cache.ear,0,0,400,400);x.restore()};
  ears.filter(e=>e.k<0).forEach(drawEar);
- const one=!mine('face')?oneHead():null;
- x.drawImage(one?one.B:cache.front,0,0,400,400);
+ x.drawImage(cache.front,0,0,400,400);
  // everything painted on the head goes on a surface layer, then gets trimmed to the head shape
  const sc=SURF.getContext('2d');sc.setTransform(1,0,0,1,0,0);sc.clearRect(0,0,800,800);sc.setTransform(2,0,0,2,0,0);
  sc.save();sc.translate(0,cy+F.h/2*Math.sin(pitch)*.85);sc.scale(1,Math.cos(pitch));sc.translate(0,-cy);
- if(mine('face')){const J=jawTex(cy,R);if(J)wrapTex(sc,J,th,cx,R);wrapTex(sc,cache.face,th,cx,R);if(J)wrapTex(sc,J._side,th,cx,R)}if(one){wrapTex(sc,one.T,th,cx,R);if(!mine('hback'))wrapTex(sc,one.B,th+Math.PI,cx,R)}if(mine('hback'))wrapTex(sc,cache.hback,th+Math.PI,cx,R);if(mine('face')){const J=jawTex(cy,R);if(J){wrapTex(sc,J._back,th+Math.PI,cx,R);}}
+ if(mine('face')){const J=jawTex(cy,R);if(J)wrapTex(sc,J,th,cx,R);wrapTex(sc,cache.face,th,cx,R);if(J)wrapTex(sc,J._side,th,cx,R)}if(mine('hback'))wrapTex(sc,cache.hback,th+Math.PI,cx,R);if(mine('face')){const J=jawTex(cy,R);if(J){wrapTex(sc,J._back,th+Math.PI,cx,R);}}
  const lyS=cy+(ly-cy-F.h/2*Math.sin(pitch)*.85)/Math.max(.5,Math.cos(pitch));
  (D.front.eyes||[]).forEach((e,i)=>{if(!e)return;const b=onBall(e[0],e[1]);if(b.k>.04)eye(sc,b.X,b.Y,lx,lyS,blink,b.kx,i===1)});
  if(D.front.nose){const b=onBall(...D.front.nose);if(b.k>.04)nose(sc,b.X,b.Y,b.kx)}
  if(D.front.mouth){const b=onBall(...D.front.mouth);if(b.k>.04)mouth(sc,b.X,b.Y,b.kx,m)}
  sc.restore();sc.setTransform(1,0,0,1,0,0);sc.globalCompositeOperation='destination-in';sc.drawImage(cache.front,0,0);sc.globalCompositeOperation='source-over';
- x.drawImage(SURF,0,0,400,400);if(one)x.drawImage(one.O,0,0,400,400);
+ x.drawImage(SURF,0,0,400,400);
  ears.filter(e=>e.k>=0).forEach(drawEar)}
 // ===== jointed puppet =====
 // Arms and legs are drawn (or imported) in one piece and sliced at the elbow/knee, each slice keeping a round cap so bends look joined.
@@ -1475,7 +1449,7 @@ $('pal').innerHTML=PAL.map(c=>`<button class="sw" style="background:${c}" data-c
 const setColor=(c,fromWheel)=>{color=c;document.querySelectorAll('.sw').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===c));if(!fromWheel&&WHEEL)WHEEL.set(c);if(!fromWheel&&tool!=='pen'&&tool!=='fill'&&tool!=='text')setTool('pen')};
 $('pal').addEventListener('click',e=>{const b=e.target.closest('.sw');if(b)setColor(b.dataset.c)});
 $('pick').addEventListener('input',e=>setColor(e.target.value));
-const HINTS={front:'Head: draw the whole head in one go: its shape, skin, outline and any hair. The outline stays put and everything inside turns with the head.',
+const HINTS={front:'Head · Shape: draw the shape of the head with its outline. The shape stays still when the head turns.',
  face:'Head · Skin: the skin (and any fringe or cheeks) that turns with the head when it turns.',
  hback:'Back of head: what you see from behind.',
  ear:'Head · Ears: draw one ear. The other one copies it.',
@@ -1773,7 +1747,7 @@ mic.onclick=async()=>{if(LV){liveOff();micUI();$('micmsg').textContent='';return
  try{const snap=await db.collection('data/users/'+uid).get();const got={};const tk=[];for(const doc of snap.docs){const v=doc.data();const id=doc.id;if(!v)continue;
    if(id&&id.startsWith('v6view_')&&v.json)got[id.slice(7)]=JSON.parse(v.json);else if(id==='v6meta'){D.blankStart=v.blankStart||0;if(v.eyeSize)D.eyeSize=v.eyeSize;if(v.rig)D.rig=Object.assign({},RIG0,v.rig)}else if(id&&id.startsWith('take_')&&v.json)tk.push(JSON.parse(v.json))}
   DB=db;UID=uid;
-  if(Object.keys(got).length){for(const v in got)if(D[v])D[v]=got[v];if(joinHead()){dirty.add('front');dirty.add('face')}if(noBun())dirty.add('htop');for(const v of blankHead('db'))dirty.add(v);blankDone('db');for(const v of noHair('db'))dirty.add(v);for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if(k.c===SK&&k.s===206&&k.p&&k.p.length===2&&k.p[0][1]===248){k.s=194;k.p=[[200,236]];dirty.add(v)}});if(blankStart())CHARV.forEach(v=>dirty.add(v));for(const v of VIEWS)bake(v);rebuild();drawPaper();$('eyes').value=D.eyeSize}else{VIEWS.forEach(v=>dirty.add(v));flush()}
+  if(Object.keys(got).length){for(const v in got)if(D[v])D[v]=got[v];if(splitHead()){dirty.add('front');dirty.add('face')}if(noBun())dirty.add('htop');for(const v of blankHead('db'))dirty.add(v);blankDone('db');for(const v of noHair('db'))dirty.add(v);for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if(k.c===SK&&k.s===206&&k.p&&k.p.length===2&&k.p[0][1]===248){k.s=194;k.p=[[200,236]];dirty.add(v)}});if(blankStart())CHARV.forEach(v=>dirty.add(v));for(const v of VIEWS)bake(v);rebuild();drawPaper();$('eyes').value=D.eyeSize}else{VIEWS.forEach(v=>dirty.add(v));flush()}
   const known=new Set(tk.map(t=>t.id));for(const t of TAKES)if(!known.has(t.id)){tk.push(t);storeTake(t)}
   TAKES=tk.sort((a,b)=>b.created-a.created);drawTakes()}catch(e){}})();
 }
