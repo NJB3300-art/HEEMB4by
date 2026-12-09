@@ -198,7 +198,7 @@ select option{background:#1b1838;color:#f6f4ff}
     </div>
     
     <div class="seg parts sub" id="subHead" role="group" aria-label="Head part"><button id="v_front" aria-pressed="true">Head</button><button id="v_hair3" aria-pressed="false">Hair</button><button id="v_face" aria-pressed="false" hidden>Skin</button><button id="v_ear" aria-pressed="false">Ears</button><button id="v_htop" aria-pressed="false">Top</button></div>
-    <div class="seg parts sub" id="subFace" role="group" aria-label="Face part" hidden><button id="v_eye" aria-pressed="false">Eyes</button><button id="v_pupil" aria-pressed="false">Pupils</button><button id="v_nose" aria-pressed="false">Nose</button><button id="v_mouth" aria-pressed="false">Mouth</button></div>
+    <div class="seg parts sub" id="subFace" role="group" aria-label="Face part" hidden><button id="v_eye" aria-pressed="false">Eyes</button><button id="v_pupil" aria-pressed="false">Pupils</button><button id="v_nose" aria-pressed="false">Nose</button><button id="v_mouth" aria-pressed="false">Mouth</button><button id="v_mouthIn" aria-pressed="false">Inside mouth</button></div>
     <p class="hint" id="hint"></p>
     <div class="row"><div class="seg" role="group" aria-label="Tool" id="tools"></div><button id="mirB" aria-pressed="true">Mirror: on</button></div>
     <div class="row"><button id="reset" class="big">Sample this part</button><button id="sampleAll" class="big bodyonly">Sample character</button></div>
@@ -901,7 +901,7 @@ return{colorWheel}})();
 {
 const $=id=>document.getElementById(id);
 const circ=(cx,cy,r,a0,a1,n=40)=>Array.from({length:n+1},(_,i)=>{const a=(a0+(a1-a0)*i/n)*Math.PI/180;return[Math.round(cx+r*Math.cos(a)),Math.round(cy+r*Math.sin(a))]});
-const SK='#f4b98f',HR='#3b2417',VIEWS=['front','face','hback','ear','htop','q','side','qb','back','top','eye','pupil','nose','mouth','torso','torsoS','torsoB','arm','hand','handS','leg','foot','footS','bg'];
+const SK='#f4b98f',HR='#3b2417',VIEWS=['front','face','hback','ear','htop','q','side','qb','back','top','eye','pupil','nose','mouth','mouthIn','torso','torsoS','torsoB','arm','hand','handS','leg','foot','footS','bg'];
 const BODY=[],PARTS=['torso','torsoS','torsoB','arm','hand','handS','leg','foot','footS'],VW=v=>v==='bg'?800:400,VH=v=>v==='bg'?450:400;
 const SAMPLE={
  front:{eyes:[[158,214],[242,214]],mouth:[200,284],nose:[200,248],j:{neck:[200,326],ear:[80,240]},strokes:[{c:HR,s:254,p:[[200,206]]},{c:'#1b1b1b',s:5,p:circ(200,206,127,0,360,64)}]},
@@ -917,6 +917,7 @@ const SAMPLE={
  top:{eyes:[],mouth:null,strokes:[{c:SK,s:50,p:[[82,210]]},{c:SK,s:50,p:[[318,210]]},{c:SK,s:40,p:[[200,82]]},{c:HR,s:236,p:[[200,205]]},{c:'#2a180f',s:6,p:[[200,120],[196,170],[204,220],[200,280]]}]},
  mouth:{eyes:[],mouth:null,strokes:[{c:'#c2425a',s:20,p:circ(200,330,145,236,304,20)},{c:'#d9566e',s:24,p:circ(200,120,112,58,122,20)},{c:'#5a1420',s:5,p:[[112,200],[288,200]]},{c:'#fff',s:6,p:[[185,188],[200,184]]}]},
  pupil:{eyes:[],mouth:null,strokes:[]},
+ mouthIn:{eyes:[],mouth:null,strokes:[]},
  eye:{eyes:[],mouth:null,strokes:[{c:'#fff',s:110,p:[[160,200],[240,200]]},{c:'#17142b',s:8,p:circ(200,330,160,234,306,24)},{c:'#17142b',s:6,p:circ(200,105,130,54,126,24)},{c:'#17142b',s:6,p:[[140,160],[126,138]]},{c:'#17142b',s:6,p:[[175,150],[170,124]]},{c:'#17142b',s:6,p:[[215,150],[222,125]]}]},
  torso:{eyes:[],mouth:null,j:{neck:[200,40],shoulderL:[122,108],shoulderR:[278,108],hipL:[166,352],hipR:[234,352]},strokes:[
  {c:SK,s:54,p:[[200,14],[200,70]]},{c:'#2337ff',s:120,p:[[170,330],[230,330]]},{c:'#ff3d7f',s:122,p:[[160,135],[160,250]]},{c:'#ff3d7f',s:122,p:[[240,135],[240,250]]},
@@ -1093,7 +1094,9 @@ function eyeB(x,cx,cy,lx,ly,blink,kx){const r=14*D.eyeSize;x.save();x.translate(
  x.fillStyle='#fff';x.strokeStyle='#17142b';x.lineWidth=3;x.beginPath();x.ellipse(0,0,r,r*1.15,0,0,7);x.fill();x.stroke();
  const d=Math.hypot(lx-cx,ly-cy)||1,m=Math.min(r*.45,d*.08);x.fillStyle='#17142b';x.beginPath();x.arc((lx-cx)/d*m,(ly-cy)/d*m,r*.5,0,7);x.fill();
  x.fillStyle='#fff';x.beginPath();x.arc((lx-cx)/d*m-r*.18,(ly-cy)/d*m-r*.2,r*.16,0,7);x.fill();x.restore()}
-function cav(x,mx,my,w,h,m){x.save();x.fillStyle='#4a0d18';x.beginPath();x.ellipse(mx,my,w,h,0,0,7);x.fill();x.clip();
+function cav(x,mx,my,w,h,m){if(D.mouthIn&&D.mouthIn.strokes.length&&cache.mouthIn){x.save();x.beginPath();x.ellipse(mx,my,w,h,0,0,7);x.clip();const W=w*2/.9,H=W*.6;
+  x.drawImage(cache.mouthIn,0,(200-120)*2,800,480,mx-W/2,my-H/2,W,H);x.restore();return}
+ x.save();x.fillStyle='#4a0d18';x.beginPath();x.ellipse(mx,my,w,h,0,0,7);x.fill();x.clip();
  x.fillStyle='#ff6f8e';x.beginPath();x.ellipse(mx,my+h*(1.1-m.g*.6),w*.7,h*.7,0,0,7);x.fill();
  if(m.t>.1){x.fillStyle='#fff';x.globalAlpha=Math.min(1,m.t);x.fillRect(mx-w,my-h,w*2,Math.max(3,h*.38));if(m.t>1.4){x.fillStyle='#c9566e';x.fillRect(mx-w,my+h*.25,w*2,h)}}x.restore()}
 // your own mouth: drawn closed, split where the lips meet (y=200) and pulled apart into each shape
@@ -1340,7 +1343,7 @@ function solveIK(kind,side,t,base,target){const g=limbGeo(kind,side,t),dx=target
 // sketchbook
 const pc=$('pc'),pctx=pc.getContext('2d'),paper=$('paper');
 function sizeCanvas(c){const r=c.getBoundingClientRect(),k=devicePixelRatio||1;c.width=Math.max(1,r.width*k);c.height=Math.max(1,r.height*k);return[r.width,r.height,k]}
-function drawPaper(){if(view==='hair3'){drawHairPaper();return}if(view==='eye'){drawEyeFace();return}if(!cache[view])return;if(LC[view]&&!LC[view]._alias)compose(view);const blankTab=!D[view].strokes.length&&!(D[view].auto&&GEN[view]);const k=pc.width/VW(view);pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,VW(view),VH(view));const earShift=()=>{if(view==='ear'&&D.front.j&&D.front.j.ear){const I0=D.ear.strokes.length&&info.ear?info.ear:{cx:200,cy:203};pctx.translate(I0.cx-D.front.j.ear[0],I0.cy-D.front.j.ear[1])}};pctx.save();earShift();if(HEADV.includes(view))faceComposite(pctx,view);if(view==='pupil'&&cache.eye){pctx.globalAlpha=.5;pctx.drawImage(cache.eye,0,0,400,400);pctx.globalAlpha=1;if(!D.pupil.strokes.length&&info.eye){const I=info.eye;pctx.setLineDash([6,6]);pctx.strokeStyle='rgb(176,140,240)';pctx.lineWidth=3;pctx.beginPath();pctx.arc(I.cx,I.cy,I.h*.3,0,7);pctx.stroke();pctx.setLineDash([])}}pctx.restore();if(adjOn)pctx.filter=fstr();if(!blankTab)pctx.drawImage(cache[view],0,0,VW(view),VH(view));if(flt){drawFloat(pctx);pctx.filter='none';outlineFloat(pctx)}pctx.filter='none';
+function drawPaper(){if(view==='hair3'){drawHairPaper();return}if(view==='eye'){drawEyeFace();return}if(!cache[view])return;if(LC[view]&&!LC[view]._alias)compose(view);const blankTab=!D[view].strokes.length&&!(D[view].auto&&GEN[view]);const k=pc.width/VW(view);pctx.setTransform(k,0,0,k,0,0);pctx.clearRect(0,0,VW(view),VH(view));const earShift=()=>{if(view==='ear'&&D.front.j&&D.front.j.ear){const I0=D.ear.strokes.length&&info.ear?info.ear:{cx:200,cy:203};pctx.translate(I0.cx-D.front.j.ear[0],I0.cy-D.front.j.ear[1])}};pctx.save();earShift();if(HEADV.includes(view))faceComposite(pctx,view);if(view==='pupil'&&cache.eye){pctx.globalAlpha=.5;pctx.drawImage(cache.eye,0,0,400,400);pctx.globalAlpha=1;if(!D.pupil.strokes.length&&info.eye){const I=info.eye;pctx.setLineDash([6,6]);pctx.strokeStyle='rgb(176,140,240)';pctx.lineWidth=3;pctx.beginPath();pctx.arc(I.cx,I.cy,I.h*.3,0,7);pctx.stroke();pctx.setLineDash([])}}if(view==='mouthIn'&&!D.mouthIn.strokes.length){pctx.setLineDash([7,6]);pctx.strokeStyle='rgb(176,140,240)';pctx.lineWidth=3;pctx.beginPath();pctx.ellipse(200,200,180,108,0,0,7);pctx.stroke();pctx.setLineDash([]);pctx.fillStyle='rgba(139,147,167,.9)';pctx.font='700 14px Nunito,sans-serif';pctx.textAlign='center';pctx.fillText('top teeth',200,120);pctx.fillText('tongue',200,290)}pctx.restore();if(adjOn)pctx.filter=fstr();if(!blankTab)pctx.drawImage(cache[view],0,0,VW(view),VH(view));if(flt){drawFloat(pctx);pctx.filter='none';outlineFloat(pctx)}pctx.filter='none';
  if(lasso&&lasso.length>1){pctx.setLineDash([6,5]);pctx.strokeStyle='#ff3d7f';pctx.lineWidth=2;pctx.beginPath();pctx.moveTo(...lasso[0]);for(const q of lasso)pctx.lineTo(...q);pctx.stroke();pctx.setLineDash([])}
  const V=D[view];if(!V.strokes.length&&!(V.auto&&GEN[view])){const gd=guideFor(view,[176,140,240]);if(gd){pctx.drawImage(gd,0,0,VW(view),VH(view));pctx.drawImage(gd,1,0,VW(view),VH(view))}}
  pctx.save();earShift();EDIT=true;if(KEYV[view]||(HEADV.includes(view)&&view!=='hback'))feat(pctx,'front',null,0,200,240,1,VIS.rest);EDIT=false;pctx.restore();
@@ -1483,7 +1486,7 @@ $('pal').innerHTML=PAL.map(c=>`<button class="sw" style="background:${c}" data-c
 const setColor=(c,fromWheel)=>{color=c;document.querySelectorAll('.sw').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===c));if(!fromWheel&&WHEEL)WHEEL.set(c);if(!fromWheel&&tool!=='pen'&&tool!=='fill'&&tool!=='text')setTool('pen')};
 $('pal').addEventListener('click',e=>{const b=e.target.closest('.sw');if(b)setColor(b.dataset.c)});
 $('pick').addEventListener('input',e=>setColor(e.target.value));
-const HINTS={hair3:'Hair: draw hair round the head. Use Turn for the sides and back and Up / down to look from above, right to the top view; the hair turns with the head and never cuts through it.',front:'Head: draw the head. The face is made from the Face parts (eyes, pupils, nose, mouth), which turn with the head.',
+const HINTS={mouthIn:'Inside mouth: draw what the mouth opens up to (teeth, tongue, the dark inside). Fill the dotted shape. Your lips and face go over it; when she talks, the opening shows this picture.',hair3:'Hair: draw hair round the head. Use Turn for the sides and back and Up / down to look from above, right to the top view; the hair turns with the head and never cuts through it.',front:'Head: draw the head. The face is made from the Face parts (eyes, pupils, nose, mouth), which turn with the head.',
  face:'Head · Skin: the skin (and any fringe or cheeks) that turns with the head when it turns.',
  hback:'Back of head: what you see from behind.',
  ear:'Head · Ears: draw one ear. The other one copies it.',
@@ -1598,7 +1601,7 @@ $('hairTilt').addEventListener('input',e=>{HT=+e.target.value;$('hairPV').textCo
 
 let armHC=0;$('hairClear').onclick=e=>{if(Date.now()-armHC>2500){armHC=Date.now();e.target.textContent='Tap again to clear';setTimeout(()=>e.target.textContent='Clear hair',2500);return}armHC=0;e.target.textContent='Clear hair';HUNDO.push(JSON.stringify(D.hair3.strokes));HREDO.length=0;setTimeout(urUI,0);D.hair3.strokes=[];save('hair3');drawPaper()};
 // Head (shape, skin, ears, top) and Face (eyes, pupils, nose, mouth) each open their own small row; the parts underneath are unchanged
-const GRP={head:['front','hair3','face','ear','htop','hback'],face:['eye','pupil','nose','mouth']},gLast={head:'front',face:'eye'};
+const GRP={head:['front','hair3','face','ear','htop','hback'],face:['eye','pupil','nose','mouth','mouthIn']},gLast={head:'front',face:'eye'};
 function groupUI(){for(const g in GRP){const on=GRP[g].includes(view);if(on)gLast[g]=view;$('g_'+g).setAttribute('aria-pressed',on);$(g==='head'?'subHead':'subFace').hidden=!on}}
 $('g_head').onclick=()=>setView(gLast.head);$('g_face').onclick=()=>setView(gLast.face);
 $('eyes').value=D.eyeSize;$('eyes').oninput=e=>{D.eyeSize=+e.target.value;save();drawPaper();drawTurn()};
@@ -1608,7 +1611,7 @@ $('redo').onclick=()=>{if(view==='hair3'){const r=HREDO.pop();if(r){HUNDO.push(J
 $('undo').onclick=()=>{if(view==='hair3'){const u=HUNDO.pop();if(u){HREDO.push(JSON.stringify(D.hair3.strokes));D.hair3.strokes=JSON.parse(u);save('hair3');drawPaper()}urUI();return}
  const u=UNDO[view];if(!u||!u.length)return;flt=null;$('selrow').hidden=true;(REDO[view]=REDO[view]||[]).push(stateOf());{const o=JSON.parse(u.pop());if(Array.isArray(o))D[view].strokes=o;else{D[view].strokes=o.s;if(o.l)D[view].layers=o.l;else delete D[view].layers;D[view].al=o.a}}sel=null;drawLayers();bake(view);rebuild(view);save(view);drawPaper();urUI()};
 let armed=0;$('clear').onclick=e=>{if(Date.now()-armed<2500){if(flt){flt=null;$('selrow').hidden=true}snap();D[view].strokes=[];bake(view);rebuild(view);save(view);drawPaper();e.target.textContent='Clear view';armed=0}else{armed=Date.now();e.target.textContent='Tap again to clear';setTimeout(()=>e.target.textContent='Clear view',2500)}};
-const CHAR=['front','face','hback','ear','htop','eye','pupil','nose','mouth','torso','torsoS','torsoB','arm','hand','leg','foot','footS'];let armedB=0;
+const CHAR=['front','face','hback','ear','htop','eye','pupil','nose','mouth','mouthIn','torso','torsoS','torsoB','arm','hand','leg','foot','footS'];let armedB=0;
 $('blankAll').onclick=e=>{if(Date.now()-armedB<2500){for(const v of CHAR){D[v].strokes=[];bake(v);save(v)}rebuild();sliceAll();drawPaper();e.target.textContent='New blank character';armedB=0;
   $('hint').textContent='Blank character: draw each part on its tab (Head shape, Face, Torso, Arm, Hand, Leg, Foot side…). Joints stay where they were. Tap Sample on any tab to bring that part of the example back.'}
  else{armedB=Date.now();e.target.textContent='Tap again: clears every character drawing';setTimeout(()=>e.target.textContent='New blank character',2500)}};
