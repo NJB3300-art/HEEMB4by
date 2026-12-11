@@ -1047,7 +1047,12 @@ function bake(v){const c=cache[v]||(cache[v]=document.createElement('canvas'));c
   x.globalCompositeOperation=s.e?'destination-out':'source-over';x.strokeStyle=x.fillStyle=s.e?'#000':s.c;x.lineWidth=s.s;
   if(s.p.length===1){x.beginPath();x.arc(s.p[0][0],s.p[0][1],s.s/2,0,7);x.fill()}else{x.beginPath();x.moveTo(...s.p[0]);for(const q of s.p.slice(1))x.lineTo(q[0],q[1]);x.stroke()}}
  x.globalCompositeOperation='source-over'}
- if(!simple)compose(v)}
+ if(!simple)compose(v);if(OUTLV.includes(v)&&(!D[v].strokes.length||JSON.stringify(D[v].strokes)===JSON.stringify(SAMPLE[v].strokes)))outlineCanvas(c)}
+const OUTLV=['arm','leg','foot','footS'];
+// a dark line just inside the edge of a picture (2.5px on the puppet's scale)
+function outlineCanvas(c){const W=c.width,H=c.height,g=c.getContext('2d'),im=g.getImageData(0,0,W,H),d=im.data,r=5,a=new Uint8Array(W*H);for(let i=0;i<W*H;i++)a[i]=d[i*4+3]>110?1:0;
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x;if(!a[i])continue;let edge=false;for(let dy=-r;dy<=r&&!edge;dy+=r)for(let dx=-r;dx<=r;dx+=r){const X=x+dx,Y=y+dy;if(X<0||Y<0||X>=W||Y>=H||!a[Y*W+X]){edge=true;break}}
+  if(!edge)for(const [dx,dy] of [[-3,0],[3,0],[0,-3],[0,3]]){const X=x+dx,Y=y+dy;if(X<0||Y<0||X>=W||Y>=H||!a[Y*W+X]){edge=true;break}}if(edge){const p=i*4;d[p]=27;d[p+1]=27;d[p+2]=27;d[p+3]=255}}g.putImageData(im,0,0)}
 // stack the visible layers (with their opacity) into the part's picture
 function compose(v){const c=cache[v];if(!LC[v]||LC[v]._alias)return;c._ver=(c._ver||0)+1;const x=c.getContext('2d');x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,c.width,c.height);if(D[v].auto&&GEN[v])x.drawImage(GEN[v],0,0,c.width,c.height);
  for(const l of layersOf(v))if(l.vis!==0&&LC[v][l.id]){x.globalAlpha=l.op??1;x.drawImage(LC[v][l.id],0,0)}x.globalAlpha=1}
@@ -1180,12 +1185,18 @@ function hull2(P){P=P.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cr=(o,a,b)
  for(const p of P){while(lo.length>1&&cr(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p)}for(let i=P.length-1;i>=0;i--){const p=P[i];while(up.length>1&&cr(up[up.length-2],up[up.length-1],p)<=0)up.pop();up.push(p)}
  up.pop();lo.pop();return lo.concat(up)}
 const animeHead=()=>!D.front.strokes.length||JSON.stringify(D.front.strokes)===JSON.stringify(EXAMPLE.front.strokes);
-function headShape(th){const F=info.front,R=118,cx=200,cy=196,s=Math.sin(th),c=Math.cos(th),pts=[];for(let i=0;i<72;i++){const a=i/72*Math.PI*2;pts.push([cx+R*Math.cos(a),cy+R*Math.sin(a)])}
+function headShape(th){const R=118,cx=200,cy=196,s=Math.sin(th),c=Math.cos(th);
  const E=D.front.eyes&&D.front.eyes[0]?D.front.eyes[0][1]:234,N=D.front.nose?D.front.nose[1]:270,M=D.front.mouth?D.front.mouth[1]:300;
  // face points in head units: x across, y down, z toward the viewer at the front
- const face=[[0,E-cy-.32*R,.96*R],[0,N-cy,1.06*R],[0,M-cy,.9*R],[0,1.18*R,.6*R],[0,1.25*R,.44*R],[.2*R,1.24*R,.38*R],[-.2*R,1.24*R,.38*R],[.42*R,1.16*R,.28*R],[-.42*R,1.16*R,.28*R],[.62*R,.98*R,0],[-.62*R,.98*R,0]];
- for(const [X,Y,Z] of face)pts.push([cx+X*c+Z*s,cy+Y]);const H=hull2(pts),g=HHULL.getContext('2d');g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,800,800);g.setTransform(2,0,0,2,0,0);
- g.beginPath();H.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.fillStyle=SK;g.fill();g.lineJoin='round';g.strokeStyle='#1b1b1b';g.lineWidth=5;g.stroke();return HHULL}
+ // the face as a profile line down the middle (brow, eye, nose bridge, nose tip, under the nose, mouth, chin),
+ // then round under the chin and back along each side of the jaw; drawn with the skull circle as one outlined shape
+ const f=Math.max(0,Math.min(1,(c+.6)/.6)),pr=([X,Y,Z])=>[cx+X*c+Z*s,cy+(Y>R*.6?R*.6+(Y-R*.6)*(f+(1-f)*.3):Y)];
+ // piece 1: the profile down the middle of the face; piece 2: the chin and jaw (a rounded, convex piece)
+ const prof=[[0,.05*R,.4*R],[0,E-cy-.34*R,.95*R],[0,E-cy,.97*R],[0,N-cy-.1*R,.99*R],[0,N-cy+.02*R,1.13*R],[0,N-cy+.08*R,.95*R],[0,M-cy,.95*R],[0,1.17*R,.8*R],[0,1.24*R,.66*R],[0,.7*R,.1*R]].map(pr);
+ const jaw=hull2([[0,1.17*R,.8*R],[0,1.24*R,.66*R],[.22*R,1.22*R,.5*R],[-.22*R,1.22*R,.5*R],[.44*R,1.14*R,.3*R],[-.44*R,1.14*R,.3*R],[.62*R,.98*R,0],[-.62*R,.98*R,0],[.66*R,.75*R,0],[-.66*R,.75*R,0],[0,M-cy,.9*R]].map(pr));
+ const g=HHULL.getContext('2d');g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,800,800);g.setTransform(2,0,0,2,0,0);g.lineJoin='round';
+ const poly=P=>{g.beginPath();P.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath()},pathC=()=>{g.beginPath();g.arc(cx,cy,R,0,7)};
+ g.strokeStyle='#1b1b1b';g.lineWidth=5;pathC();g.stroke();poly(prof);g.stroke();poly(jaw);g.stroke();g.fillStyle=SK;pathC();g.fill();poly(prof);g.fill('evenodd');poly(prof);g.fill('nonzero');poly(jaw);g.fill();return HHULL}
 function render(x,ang,lx,ly,blink,m){const F=info.front;if(!F||!cache.front)return;const th=ang*Math.PI/180,cx=F.cx,R=F.w/2*.97,cy=F.cy,pitch=PITCH*Math.PI/180;
  const AH=animeHead(),HB=AH?headShape(th):cache.front;if(AH){x.save();x.translate(.3*R*Math.sin(th),0)}
  const onBall=(px,py,kd=1)=>{const r=R*kd,u=Math.max(-.98,Math.min(.98,(px-cx)/r)),ph=Math.asin(u),p=ph+th;return{X:cx+r*Math.sin(p),k:Math.cos(p),kx:Math.min(1.15,Math.cos(p)/Math.cos(ph)),Y:py+(kd-1)*F.h/2*Math.sin(pitch)*.85}};
@@ -1210,6 +1221,10 @@ function render(x,ang,lx,ly,blink,m){const F=info.front;if(!F||!cache.front)retu
 // Arms and legs are drawn (or imported) in one piece and sliced at the elbow/knee, each slice keeping a round cap so bends look joined.
 // Hands are sliced into a palm and five finger bones that curl from the knuckles. Torso + waist is one piece.
 const SL={},TSURF=document.createElement('canvas');TSURF.width=TSURF.height=800;let POSE=null;
+const OUTLT=()=>!D.torso.strokes.length||JSON.stringify(D.torso.strokes)===JSON.stringify(SAMPLE.torso.strokes);
+const TLN=document.createElement('canvas');TLN.width=TLN.height=800;
+function torsoLine(x){const g=TLN.getContext('2d');g.setTransform(1,0,0,1,0,0);g.globalCompositeOperation='source-over';g.clearRect(0,0,800,800);g.drawImage(TSURF,0,0);g.globalCompositeOperation='source-in';g.fillStyle='#1b1b1b';g.fillRect(0,0,800,800);
+ for(let i=0;i<12;i++){const a=i/12*Math.PI*2;x.drawImage(TLN,2.4*Math.cos(a),2.4*Math.sin(a),400,400)}}
 const PRESET={open:[0,0,0,0,0],fist:[1,1,1,1,1],point:[1,0,1,1,1],peace:[1,0,0,1,1],thumb:[0,1,1,1,1]};
 // pose panel: pick a limb, then set each bone's sideways and forward/back angle; dragging can also work forward/back
 let DRAGM='side',SEL='armL',STRAIGHT=false;
@@ -1364,7 +1379,7 @@ function drawPuppet(x,ang,lookW,blink,m,P){const a=((ang%360)+540)%360-180,mir=a
    for(const [src,off] of [[cache.torso,0],[mine('torsoB')?cache.torsoB:SL.tback,Math.PI]]){const p=ph+r+off,kk=Math.cos(p);if(kk<=.01)continue;const X=cx0+R*Math.sin(p),w=kk/Math.max(.1,Math.cos(ph));
     tc.drawImage(src,i*2,cut*2,2,800-cut*2,(X-w/2-.4)*2,cut*2,(w+1.2)*2,800-cut*2)}}
   tc.globalCompositeOperation='destination-in';tc.drawImage(cache.torso,0,0);tc.globalCompositeOperation='source-over';
-  x.save();x.scale(D.rig.torso,D.rig.torso);x.translate(0,0);x.scale(k,1);x.translate(-hm[0],-hm[1]);x.drawImage(TSURF,0,0,400,400);x.restore()}
+  x.save();x.scale(D.rig.torso,D.rig.torso);x.translate(0,0);x.scale(k,1);x.translate(-hm[0],-hm[1]);if(OUTLT())torsoLine(x);x.drawImage(TSURF,0,0,400,400);x.restore()}
  // head sits on the neck
  const hn=D.front.j.neck,hs=D.rig.head,nk=jt.neck,tilt=P.headTilt||0;
  x.save();x.translate(nk[0],nk[1]);x.rotate(tilt);if(mir)x.scale(-1,1);x.scale(hs,hs);x.translate(-hn[0],-hn[1]);
