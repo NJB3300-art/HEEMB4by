@@ -963,6 +963,7 @@ SAMPLE.front.strokes=[{c:SK,s:254,p:[[200,206]]},{c:'#1b1b1b',s:5,p:circ(200,206
  const TB=SAMPLE.torsoB.strokes;TB[2].s=96;TB[3].s=96;TB[2].p=[[170,135],[176,250]];TB[3].p=[[230,135],[224,250]];TB[4].s=70;TB[1].s=96;TB[1].p=[[178,330],[222,330]];TB[7].p=[[124,306],[276,306]];
  const TS=SAMPLE.torsoS.strokes;TS[2].s=98;TS[1].s=94;
  const A=SAMPLE.arm.strokes;A[0].s=34;A[1].s=46;A[2].p=[[178,214],[222,214]];
+ T[0].s=68;TB[0].s=68;TS[0].s=66;TS[0].p=[[206,10],[196,72]];
  const Lg=SAMPLE.leg.strokes;Lg[0].s=58;Lg[1].p=[[182,202],[218,202]];
 }
 const EXV=v=>EXAMPLE[v]||SAMPLE[v];
@@ -1171,14 +1172,29 @@ function jawTex(cy,R){const src=cache.face;if(!src)return null;const y0=Math.rou
  const d=src.getContext('2d').getImageData(0,0,800,800).data,cnt={};for(let i=0;i<d.length;i+=16)if(d[i+3]>250){const k=(d[i]>>3)+','+(d[i+1]>>3)+','+(d[i+2]>>3);cnt[k]=(cnt[k]||0)+1}
  let best=null,bn=0;for(const k in cnt)if(cnt[k]>bn){bn=cnt[k];best=k}if(!best)return null;const [r,g,b]=best.split(',').map(v=>v*8+4);
  const J=document.createElement('canvas');J.width=J.height=800;const jx=J.getContext('2d');jx.fillStyle=`rgb(${r},${g},${b})`;const cxF=info.front.cx,ey=(D.front.eyes&&D.front.eyes[0]?D.front.eyes[0][1]:cy)-R*.38,yb=cy+R*.8,ut=.66,ct=Math.sqrt(1-ut*ut);jx.beginPath();jx.moveTo(0,800);for(let i=0;i<=800;i+=4){const u=Math.min(1,Math.abs(i/2-cxF)/R),c=Math.sqrt(1-u*u);jx.lineTo(i,2*(u<=ut?ey:ey+(yb-ey)*(1-c/ct)))}jx.lineTo(800,800);jx.closePath();jx.fill();const B=document.createElement('canvas');B.width=B.height=800;const bx=B.getContext('2d');bx.fillStyle=jx.fillStyle;const sl=(yb-ey)/ct;bx.beginPath();bx.moveTo(0,800);for(let i=0;i<=800;i+=4){const u=Math.min(1,Math.abs(i/2-cxF)/R),c=Math.sqrt(1-u*u);bx.lineTo(i,2*Math.min(400,yb+sl*c))}bx.lineTo(800,800);bx.closePath();bx.fill();J._back=B;J._col=jx.fillStyle;J._yb=yb;const S=document.createElement('canvas');S.width=S.height=800;const sx2=S.getContext('2d');sx2.drawImage(J,0,0);sx2.globalCompositeOperation='destination-out';sx2.fillRect(2*(cxF-ut*R),0,4*ut*R,800);J._side=S;src._jaw=J;src._jawKey=key;return J}
+// The default and sample heads are built in 3D: a round skull plus a face (brow, nose, mouth, chin, jaw).
+// Each frame the outline is worked out for the angle, so from the side you get a real profile with the chin
+// in front and the neck tucked under the back of the skull. A head you draw yourself keeps its own outline.
+const HHULL=document.createElement('canvas');HHULL.width=HHULL.height=800;
+function hull2(P){P=P.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);const lo=[],up=[];
+ for(const p of P){while(lo.length>1&&cr(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p)}for(let i=P.length-1;i>=0;i--){const p=P[i];while(up.length>1&&cr(up[up.length-2],up[up.length-1],p)<=0)up.pop();up.push(p)}
+ up.pop();lo.pop();return lo.concat(up)}
+const animeHead=()=>!D.front.strokes.length||JSON.stringify(D.front.strokes)===JSON.stringify(EXAMPLE.front.strokes);
+function headShape(th){const F=info.front,R=118,cx=200,cy=196,s=Math.sin(th),c=Math.cos(th),pts=[];for(let i=0;i<72;i++){const a=i/72*Math.PI*2;pts.push([cx+R*Math.cos(a),cy+R*Math.sin(a)])}
+ const E=D.front.eyes&&D.front.eyes[0]?D.front.eyes[0][1]:234,N=D.front.nose?D.front.nose[1]:270,M=D.front.mouth?D.front.mouth[1]:300;
+ // face points in head units: x across, y down, z toward the viewer at the front
+ const face=[[0,E-cy-.32*R,.96*R],[0,N-cy,1.06*R],[0,M-cy,.9*R],[0,1.18*R,.6*R],[0,1.25*R,.44*R],[.2*R,1.24*R,.38*R],[-.2*R,1.24*R,.38*R],[.42*R,1.16*R,.28*R],[-.42*R,1.16*R,.28*R],[.62*R,.98*R,0],[-.62*R,.98*R,0]];
+ for(const [X,Y,Z] of face)pts.push([cx+X*c+Z*s,cy+Y]);const H=hull2(pts),g=HHULL.getContext('2d');g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,800,800);g.setTransform(2,0,0,2,0,0);
+ g.beginPath();H.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.fillStyle=SK;g.fill();g.lineJoin='round';g.strokeStyle='#1b1b1b';g.lineWidth=5;g.stroke();return HHULL}
 function render(x,ang,lx,ly,blink,m){const F=info.front;if(!F||!cache.front)return;const th=ang*Math.PI/180,cx=F.cx,R=F.w/2*.97,cy=F.cy,pitch=PITCH*Math.PI/180;
+ const AH=animeHead(),HB=AH?headShape(th):cache.front;if(AH){x.save();x.translate(.3*R*Math.sin(th),0)}
  const onBall=(px,py,kd=1)=>{const r=R*kd,u=Math.max(-.98,Math.min(.98,(px-cx)/r)),ph=Math.asin(u),p=ph+th;return{X:cx+r*Math.sin(p),k:Math.cos(p),kx:Math.min(1.15,Math.cos(p)/Math.cos(ph)),Y:py+(kd-1)*F.h/2*Math.sin(pitch)*.85}};
  // top piece: behind the head, shifting with depth
  if(mine('htop')){const k=.82+.18*Math.abs(Math.cos(th));x.save();x.translate(cx+R*.38*Math.sin(th),F.h*.06*Math.sin(pitch));x.scale(k,1);x.translate(-cx,0);x.drawImage(cache.htop,0,0,400,400);x.restore()}
  const ears=[];if(mine('ear')&&D.front.j&&D.front.j.ear){const ey=D.front.j.ear[1]+F.h*.1*Math.sin(pitch);for(const [ph,mr] of [[-Math.PI/2,false],[Math.PI/2,true]]){const p=ph+th;ears.push({X:cx+R*1.01*Math.sin(p),Y:ey,mr,k:Math.cos(p)})}}
  const drawEar=e=>{const I=info.ear;x.save();x.translate(e.X,e.Y);x.scale(e.mr?-1:1,1);x.translate(-I.cx,-I.cy);x.drawImage(cache.ear,0,0,400,400);x.restore()};
  ears.filter(e=>e.k<0).forEach(drawEar);
- x.drawImage(cache.front,0,0,400,400);
+ x.drawImage(HB,0,0,400,400);
  // everything painted on the head goes on a surface layer, then gets trimmed to the head shape
  const sc=SURF.getContext('2d');sc.setTransform(1,0,0,1,0,0);sc.clearRect(0,0,800,800);sc.setTransform(2,0,0,2,0,0);
  sc.save();sc.translate(0,cy+F.h/2*Math.sin(pitch)*.85);sc.scale(1,Math.cos(pitch));sc.translate(0,-cy);
@@ -1187,9 +1203,9 @@ function render(x,ang,lx,ly,blink,m){const F=info.front;if(!F||!cache.front)retu
  (D.front.eyes||[]).forEach((e,i)=>{if(!e)return;const b=onBall(e[0],e[1],.86);if(b.k>.04)eye(sc,b.X,b.Y,lx,lyS,blink,b.kx,i===1)});
  if(D.front.nose){const b=onBall(D.front.nose[0],D.front.nose[1],1.06);if(b.k>.04)nose(sc,b.X,b.Y,b.kx)}
  if(D.front.mouth){const b=onBall(D.front.mouth[0],D.front.mouth[1],.97);if(b.k>.04)mouth(sc,b.X,b.Y,b.kx,m)}
- sc.restore();sc.setTransform(1,0,0,1,0,0);sc.globalCompositeOperation='destination-in';sc.drawImage(cache.front,0,0);sc.globalCompositeOperation='source-over';
+ sc.restore();sc.setTransform(1,0,0,1,0,0);sc.globalCompositeOperation='destination-in';sc.drawImage(HB,0,0);sc.globalCompositeOperation='source-over';
  x.drawImage(SURF,0,0,400,400);
- ears.filter(e=>e.k>=0).forEach(drawEar);drawHair(x,ang,PITCH,true,HLIVE)}
+ ears.filter(e=>e.k>=0).forEach(drawEar);drawHair(x,ang,PITCH,true,HLIVE);if(AH)x.restore()}
 // ===== jointed puppet =====
 // Arms and legs are drawn (or imported) in one piece and sliced at the elbow/knee, each slice keeping a round cap so bends look joined.
 // Hands are sliced into a palm and five finger bones that curl from the knuckles. Torso + waist is one piece.
@@ -1337,7 +1353,7 @@ function drawPuppet(x,ang,lookW,blink,m,P){const a=((ang%360)+540)%360-180,mir=a
  x.save();x.rotate(LN);
  // hair behind the head goes behind the body too
  if(D.hair3&&(D.hair3.strokes.length||HLIVE)&&D.front.j){const hn0=D.front.j.neck,hs0=D.rig.head,nk0=jt.neck,ha0=((a+(P.headYaw||0))%360+540)%360-180;
-  x.save();x.translate(nk0[0],nk0[1]);x.rotate(P.headTilt||0);if(mir)x.scale(-1,1);x.scale(hs0,hs0);x.translate(-hn0[0],-hn0[1]);drawHair(x,ha0,P.pitch!==undefined?P.pitch:PITCH,false,HLIVE);x.restore()}
+  x.save();x.translate(nk0[0],nk0[1]);x.rotate(P.headTilt||0);if(mir)x.scale(-1,1);x.scale(hs0,hs0);x.translate(-hn0[0],-hn0[1]);if(animeHead()&&info.front)x.translate(.3*info.front.w/2*.97*Math.sin(ha0*Math.PI/180),0);drawHair(x,ha0,P.pitch!==undefined?P.pitch:PITCH,false,HLIVE);x.restore()}
  // torso + waist
  // torso: one constant shape (your front torso). The shirt, collar, belt and buckle wrap round it like the face does on the
  // head, the back comes round from behind, and the body narrows smoothly toward the side view. No swapping, no doubling.
