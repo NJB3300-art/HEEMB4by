@@ -3,7 +3,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>animationEZ</title>
-<meta name="claude:search" content="A 2D puppet animation studio: draw a flat cartoon character part by part, turn it all the way round, pose it like a paper puppet, walk it across a backdrop and make it lip-sync to your voice. Record takes, edit them and export video. Glass panels over a panning starry sky, with an anime-style sample character.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
@@ -941,31 +940,6 @@ const clone=o=>JSON.parse(JSON.stringify(o));
 const HEADP=['front','face','hback','eye','nose','mouth'],EXAMPLE={};for(const v of HEADP)EXAMPLE[v]=clone(SAMPLE[v]);
 SAMPLE.front.strokes=[{c:SK,s:254,p:[[200,206]]},{c:'#1b1b1b',s:5,p:circ(200,206,127,0,360,64)}];for(const v of ['face','hback','eye','nose','mouth'])SAMPLE[v].strokes=[];
 {const isH=c=>c===HR||c==='#2a180f';for(const v of ['front','face','hback'])EXAMPLE[v].strokes=EXAMPLE[v].strokes.filter(q=>!(isH(q.c)&&!(v==='front'&&q.s===254))).map(q=>v==='front'&&isH(q.c)?{...q,c:SK}:q)}
-// ===== anime sample: round skull, soft pointed chin, big eyes, tiny nose and mouth =====
-{const ell=(cx,cy,rx,ry,step=5)=>{const L=[];for(let y=cy-ry;y<=cy+ry;y+=step){const w=rx*Math.sqrt(Math.max(0,1-((y-cy)/ry)**2));if(w>1)L.push([[cx-w,y],[cx+w,y]])}return L};
- const qb=(a,c,b,n=14)=>Array.from({length:n+1},(_,i)=>{const t=i/n;return[(1-t)*(1-t)*a[0]+2*(1-t)*t*c[0]+t*t*b[0],(1-t)*(1-t)*a[1]+2*(1-t)*t*c[1]+t*t*b[1]].map(v=>Math.round(v*10)/10)});
- // head: skull circle (centre 200,196, r 118) + jaw curving to a soft chin at 200,344
- const HC=[200,196],HR2=118,a0=20*Math.PI/180,RJ=[HC[0]+HR2*Math.cos(a0),HC[1]+HR2*Math.sin(a0)],LJ=[400-RJ[0],RJ[1]],CH=[200,344];
- const jawR=qb(RJ,[RJ[0]-6,322],CH),jawL=qb(CH,[LJ[0]+6,322],LJ);
- const fill=[{c:SK,s:HR2*2,p:[HC]}];for(let y=Math.round(RJ[1]);y<=CH[1]-2;y+=4){let w=0;for(let i=1;i<jawR.length;i++){const A=jawR[i-1],B=jawR[i];if((A[1]-y)*(B[1]-y)<=0&&A[1]!==B[1]){w=A[0]+(B[0]-A[0])*(y-A[1])/(B[1]-A[1])-200;break}}if(w>2)fill.push({c:SK,s:6,p:[[200-w,y],[200+w,y]]})}
- const top=circ(HC[0],HC[1],HR2,160,380,48).map(q=>q),outline={c:'#1b1b1b',s:5,p:[...top,...jawR.slice(1),...jawL.slice(1)]};
- const head=[...fill,outline],anchors={eyes:[[156,234],[244,234]],mouth:[200,300],nose:[200,270],j:{neck:[200,326],ear:[84,238]}};
- Object.assign(SAMPLE.front,clone(anchors),{strokes:clone(head)});Object.assign(EXAMPLE.front,clone(anchors),{strokes:clone(head)});
- // eye: tall white, thick top lash with a flick on the outer corner (left), thin lower lash
- EXAMPLE.eye.strokes=[...ell(208,212,160,130).map(p=>({c:'#fff',s:7,p})),
-  {c:'#17142b',s:30,p:qb([44,190],[200,40],[370,206])},{c:'#17142b',s:20,p:qb([46,196],[20,176],[6,146],6)},{c:'#17142b',s:9,p:qb([84,318],[214,364],[340,292])}];
- // pupil: big anime iris with a dark top, pupil and two shines
- EXAMPLE.pupil={eyes:[],mouth:null,strokes:[...ell(200,216,88,116).map(p=>({c:'#4b3a8f',s:7,p})),...ell(200,166,86,56).map(p=>({c:'#2c2160',s:7,p})),...ell(200,226,36,48).map(p=>({c:'#140f2e',s:7,p})),{c:'#fff',s:42,p:[[168,156]]},{c:'#fff',s:20,p:[[236,276]]}]};
- EXAMPLE.nose.strokes=[{c:'#c9805e',s:12,p:[[206,180],[196,222]]}];
- EXAMPLE.mouth.strokes=[{c:'#7a2433',s:12,p:qb([120,196],[200,226],[280,196])}];
- // body: slimmer, anime proportions (same joints, so posing and walking are unchanged)
- const T=SAMPLE.torso.strokes;T[2].s=96;T[3].s=96;T[2].p=[[170,135],[176,250]];T[3].p=[[230,135],[224,250]];T[4].s=70;T[1].s=96;T[1].p=[[178,330],[222,330]];T[6].p=[[124,306],[276,306]];
- const TB=SAMPLE.torsoB.strokes;TB[2].s=96;TB[3].s=96;TB[2].p=[[170,135],[176,250]];TB[3].p=[[230,135],[224,250]];TB[4].s=70;TB[1].s=96;TB[1].p=[[178,330],[222,330]];TB[7].p=[[124,306],[276,306]];
- const TS=SAMPLE.torsoS.strokes;TS[2].s=98;TS[1].s=94;
- const A=SAMPLE.arm.strokes;A[0].s=34;A[1].s=46;A[2].p=[[178,214],[222,214]];
- T[0].s=68;TB[0].s=68;TS[0].s=66;TS[0].p=[[206,10],[196,72]];
- const Lg=SAMPLE.leg.strokes;Lg[0].s=58;Lg[1].p=[[182,202],[218,202]];
-}
 const EXV=v=>EXAMPLE[v]||SAMPLE[v];
 function blankHead(k){let ch=[];try{if(localStorage.getItem('animEZ-blankHead'+k))return ch}catch(e){}for(const v of HEADP){const st=D[v]&&D[v].strokes;if(st&&st.length&&JSON.stringify(st)===JSON.stringify(EXAMPLE[v].strokes)){D[v].strokes=[];ch.push(v)}}return ch}
 function noHair(k){const ch=[];try{if(localStorage.getItem('animEZ-noHair2'+k))return ch}catch(e){}
@@ -984,7 +958,6 @@ noBun();
 function splitHead(){if(D.front&&D.face&&!D.face.strokes.length&&D.front.strokes.length>2&&D.front.strokes[0].s===254&&D.front.strokes[1]&&D.front.strokes[1].s===5){D.face.strokes=D.front.strokes.slice(2);D.front.strokes=D.front.strokes.slice(0,2);return true}return false}
 splitHead();
 if(!D.hair3)D.hair3={eyes:[],mouth:null,strokes:[]};
-if(D.front&&!D.front.strokes.length){for(const k of ['eyes','mouth','nose'])D.front[k]=clone(SAMPLE.front[k]);D.front.j=clone(SAMPLE.front.j)}
 // fix saved heads that still have the old, too-long face skin (it covered the neck)
 for(const v of['front','face'])if(D[v]&&D[v].strokes)D[v].strokes.forEach(k=>{if(k.c===SK&&k.s===206&&k.p&&k.p.length===2&&k.p[0][1]===248){k.s=194;k.p=[[200,236]]}});
 if(D.bg&&!D.bg.blank0){if(D.bg.strokes.length===7&&D.bg.strokes[0].c==='#8fd3ff')D.bg.strokes=[];D.bg.blank0=1}
@@ -1047,12 +1020,7 @@ function bake(v){const c=cache[v]||(cache[v]=document.createElement('canvas'));c
   x.globalCompositeOperation=s.e?'destination-out':'source-over';x.strokeStyle=x.fillStyle=s.e?'#000':s.c;x.lineWidth=s.s;
   if(s.p.length===1){x.beginPath();x.arc(s.p[0][0],s.p[0][1],s.s/2,0,7);x.fill()}else{x.beginPath();x.moveTo(...s.p[0]);for(const q of s.p.slice(1))x.lineTo(q[0],q[1]);x.stroke()}}
  x.globalCompositeOperation='source-over'}
- if(!simple)compose(v);if(OUTLV.includes(v)&&(!D[v].strokes.length||JSON.stringify(D[v].strokes)===JSON.stringify(SAMPLE[v].strokes)))outlineCanvas(c)}
-const OUTLV=['arm','leg','foot','footS'];
-// a dark line just inside the edge of a picture (2.5px on the puppet's scale)
-function outlineCanvas(c){const W=c.width,H=c.height,g=c.getContext('2d'),im=g.getImageData(0,0,W,H),d=im.data,r=5,a=new Uint8Array(W*H);for(let i=0;i<W*H;i++)a[i]=d[i*4+3]>110?1:0;
- for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x;if(!a[i])continue;let edge=false;for(let dy=-r;dy<=r&&!edge;dy+=r)for(let dx=-r;dx<=r;dx+=r){const X=x+dx,Y=y+dy;if(X<0||Y<0||X>=W||Y>=H||!a[Y*W+X]){edge=true;break}}
-  if(!edge)for(const [dx,dy] of [[-3,0],[3,0],[0,-3],[0,3]]){const X=x+dx,Y=y+dy;if(X<0||Y<0||X>=W||Y>=H||!a[Y*W+X]){edge=true;break}}if(edge){const p=i*4;d[p]=27;d[p+1]=27;d[p+2]=27;d[p+3]=255}}g.putImageData(im,0,0)}
+ if(!simple)compose(v)}
 // stack the visible layers (with their opacity) into the part's picture
 function compose(v){const c=cache[v];if(!LC[v]||LC[v]._alias)return;c._ver=(c._ver||0)+1;const x=c.getContext('2d');x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,c.width,c.height);if(D[v].auto&&GEN[v])x.drawImage(GEN[v],0,0,c.width,c.height);
  for(const l of layersOf(v))if(l.vis!==0&&LC[v][l.id]){x.globalAlpha=l.op??1;x.drawImage(LC[v][l.id],0,0)}x.globalAlpha=1}
@@ -1177,54 +1145,29 @@ function jawTex(cy,R){const src=cache.face;if(!src)return null;const y0=Math.rou
  const d=src.getContext('2d').getImageData(0,0,800,800).data,cnt={};for(let i=0;i<d.length;i+=16)if(d[i+3]>250){const k=(d[i]>>3)+','+(d[i+1]>>3)+','+(d[i+2]>>3);cnt[k]=(cnt[k]||0)+1}
  let best=null,bn=0;for(const k in cnt)if(cnt[k]>bn){bn=cnt[k];best=k}if(!best)return null;const [r,g,b]=best.split(',').map(v=>v*8+4);
  const J=document.createElement('canvas');J.width=J.height=800;const jx=J.getContext('2d');jx.fillStyle=`rgb(${r},${g},${b})`;const cxF=info.front.cx,ey=(D.front.eyes&&D.front.eyes[0]?D.front.eyes[0][1]:cy)-R*.38,yb=cy+R*.8,ut=.66,ct=Math.sqrt(1-ut*ut);jx.beginPath();jx.moveTo(0,800);for(let i=0;i<=800;i+=4){const u=Math.min(1,Math.abs(i/2-cxF)/R),c=Math.sqrt(1-u*u);jx.lineTo(i,2*(u<=ut?ey:ey+(yb-ey)*(1-c/ct)))}jx.lineTo(800,800);jx.closePath();jx.fill();const B=document.createElement('canvas');B.width=B.height=800;const bx=B.getContext('2d');bx.fillStyle=jx.fillStyle;const sl=(yb-ey)/ct;bx.beginPath();bx.moveTo(0,800);for(let i=0;i<=800;i+=4){const u=Math.min(1,Math.abs(i/2-cxF)/R),c=Math.sqrt(1-u*u);bx.lineTo(i,2*Math.min(400,yb+sl*c))}bx.lineTo(800,800);bx.closePath();bx.fill();J._back=B;J._col=jx.fillStyle;J._yb=yb;const S=document.createElement('canvas');S.width=S.height=800;const sx2=S.getContext('2d');sx2.drawImage(J,0,0);sx2.globalCompositeOperation='destination-out';sx2.fillRect(2*(cxF-ut*R),0,4*ut*R,800);J._side=S;src._jaw=J;src._jawKey=key;return J}
-// The default and sample heads are built in 3D: a round skull plus a face (brow, nose, mouth, chin, jaw).
-// Each frame the outline is worked out for the angle, so from the side you get a real profile with the chin
-// in front and the neck tucked under the back of the skull. A head you draw yourself keeps its own outline.
-const HHULL=document.createElement('canvas');HHULL.width=HHULL.height=800;
-function hull2(P){P=P.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);const lo=[],up=[];
- for(const p of P){while(lo.length>1&&cr(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p)}for(let i=P.length-1;i>=0;i--){const p=P[i];while(up.length>1&&cr(up[up.length-2],up[up.length-1],p)<=0)up.pop();up.push(p)}
- up.pop();lo.pop();return lo.concat(up)}
-const animeHead=()=>!D.front.strokes.length||JSON.stringify(D.front.strokes)===JSON.stringify(EXAMPLE.front.strokes);
-function headShape(th){const R=118,cx=200,cy=196,s=Math.sin(th),c=Math.cos(th);
- const E=D.front.eyes&&D.front.eyes[0]?D.front.eyes[0][1]:234,N=D.front.nose?D.front.nose[1]:270,M=D.front.mouth?D.front.mouth[1]:300;
- // face points in head units: x across, y down, z toward the viewer at the front
- // the face as a profile line down the middle (brow, eye, nose bridge, nose tip, under the nose, mouth, chin),
- // then round under the chin and back along each side of the jaw; drawn with the skull circle as one outlined shape
- const f=Math.max(0,Math.min(1,(c+.6)/.6)),pr=([X,Y,Z])=>[cx+X*c+Z*s,cy+(Y>R*.6?R*.6+(Y-R*.6)*(f+(1-f)*.3):Y)];
- // piece 1: the profile down the middle of the face; piece 2: the chin and jaw (a rounded, convex piece)
- const prof=[[0,.05*R,.4*R],[0,E-cy-.34*R,.95*R],[0,E-cy,.97*R],[0,N-cy-.1*R,.99*R],[0,N-cy+.02*R,1.13*R],[0,N-cy+.08*R,.95*R],[0,M-cy,.95*R],[0,1.17*R,.8*R],[0,1.24*R,.66*R],[0,.7*R,.1*R]].map(pr);
- const jaw=hull2([[0,1.17*R,.8*R],[0,1.24*R,.66*R],[.22*R,1.22*R,.5*R],[-.22*R,1.22*R,.5*R],[.44*R,1.14*R,.3*R],[-.44*R,1.14*R,.3*R],[.62*R,.98*R,0],[-.62*R,.98*R,0],[.66*R,.75*R,0],[-.66*R,.75*R,0],[0,M-cy,.9*R]].map(pr));
- const g=HHULL.getContext('2d');g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,800,800);g.setTransform(2,0,0,2,0,0);g.lineJoin='round';
- const poly=P=>{g.beginPath();P.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath()},pathC=()=>{g.beginPath();g.arc(cx,cy,R,0,7)};
- g.strokeStyle='#1b1b1b';g.lineWidth=5;pathC();g.stroke();poly(prof);g.stroke();poly(jaw);g.stroke();g.fillStyle=SK;pathC();g.fill();poly(prof);g.fill('evenodd');poly(prof);g.fill('nonzero');poly(jaw);g.fill();return HHULL}
 function render(x,ang,lx,ly,blink,m){const F=info.front;if(!F||!cache.front)return;const th=ang*Math.PI/180,cx=F.cx,R=F.w/2*.97,cy=F.cy,pitch=PITCH*Math.PI/180;
- const AH=animeHead(),HB=AH?headShape(th):cache.front;if(AH){x.save();x.translate(.3*R*Math.sin(th),0)}
- const onBall=(px,py,kd=1)=>{const r=R*kd,u=Math.max(-.98,Math.min(.98,(px-cx)/r)),ph=Math.asin(u),p=ph+th;return{X:cx+r*Math.sin(p),k:Math.cos(p),kx:Math.min(1.15,Math.cos(p)/Math.cos(ph)),Y:py+(kd-1)*F.h/2*Math.sin(pitch)*.85}};
+ const onBall=(px,py)=>{const u=Math.max(-.98,Math.min(.98,(px-cx)/R)),ph=Math.asin(u),p=ph+th;return{X:cx+R*Math.sin(p),k:Math.cos(p),kx:Math.min(1.15,Math.cos(p)/Math.cos(ph)),Y:py}};
  // top piece: behind the head, shifting with depth
  if(mine('htop')){const k=.82+.18*Math.abs(Math.cos(th));x.save();x.translate(cx+R*.38*Math.sin(th),F.h*.06*Math.sin(pitch));x.scale(k,1);x.translate(-cx,0);x.drawImage(cache.htop,0,0,400,400);x.restore()}
  const ears=[];if(mine('ear')&&D.front.j&&D.front.j.ear){const ey=D.front.j.ear[1]+F.h*.1*Math.sin(pitch);for(const [ph,mr] of [[-Math.PI/2,false],[Math.PI/2,true]]){const p=ph+th;ears.push({X:cx+R*1.01*Math.sin(p),Y:ey,mr,k:Math.cos(p)})}}
  const drawEar=e=>{const I=info.ear;x.save();x.translate(e.X,e.Y);x.scale(e.mr?-1:1,1);x.translate(-I.cx,-I.cy);x.drawImage(cache.ear,0,0,400,400);x.restore()};
  ears.filter(e=>e.k<0).forEach(drawEar);
- x.drawImage(HB,0,0,400,400);
+ x.drawImage(cache.front,0,0,400,400);
  // everything painted on the head goes on a surface layer, then gets trimmed to the head shape
  const sc=SURF.getContext('2d');sc.setTransform(1,0,0,1,0,0);sc.clearRect(0,0,800,800);sc.setTransform(2,0,0,2,0,0);
  sc.save();sc.translate(0,cy+F.h/2*Math.sin(pitch)*.85);sc.scale(1,Math.cos(pitch));sc.translate(0,-cy);
  if(mine('hback'))wrapTex(sc,cache.hback,th+Math.PI,cx,R);
  const lyS=cy+(ly-cy-F.h/2*Math.sin(pitch)*.85)/Math.max(.5,Math.cos(pitch));
- (D.front.eyes||[]).forEach((e,i)=>{if(!e)return;const b=onBall(e[0],e[1],.86);if(b.k>.04)eye(sc,b.X,b.Y,lx,lyS,blink,b.kx,i===1)});
- if(D.front.nose){const b=onBall(D.front.nose[0],D.front.nose[1],1.06);if(b.k>.04)nose(sc,b.X,b.Y,b.kx)}
- if(D.front.mouth){const b=onBall(D.front.mouth[0],D.front.mouth[1],.97);if(b.k>.04)mouth(sc,b.X,b.Y,b.kx,m)}
- sc.restore();sc.setTransform(1,0,0,1,0,0);sc.globalCompositeOperation='destination-in';sc.drawImage(HB,0,0);sc.globalCompositeOperation='source-over';
+ (D.front.eyes||[]).forEach((e,i)=>{if(!e)return;const b=onBall(e[0],e[1]);if(b.k>.04)eye(sc,b.X,b.Y,lx,lyS,blink,b.kx,i===1)});
+ if(D.front.nose){const b=onBall(...D.front.nose);if(b.k>.04)nose(sc,b.X,b.Y,b.kx)}
+ if(D.front.mouth){const b=onBall(...D.front.mouth);if(b.k>.04)mouth(sc,b.X,b.Y,b.kx,m)}
+ sc.restore();sc.setTransform(1,0,0,1,0,0);sc.globalCompositeOperation='destination-in';sc.drawImage(cache.front,0,0);sc.globalCompositeOperation='source-over';
  x.drawImage(SURF,0,0,400,400);
- ears.filter(e=>e.k>=0).forEach(drawEar);drawHair(x,ang,PITCH,true,HLIVE);if(AH)x.restore()}
+ ears.filter(e=>e.k>=0).forEach(drawEar);drawHair(x,ang,PITCH,true,HLIVE)}
 // ===== jointed puppet =====
 // Arms and legs are drawn (or imported) in one piece and sliced at the elbow/knee, each slice keeping a round cap so bends look joined.
 // Hands are sliced into a palm and five finger bones that curl from the knuckles. Torso + waist is one piece.
 const SL={},TSURF=document.createElement('canvas');TSURF.width=TSURF.height=800;let POSE=null;
-const OUTLT=()=>!D.torso.strokes.length||JSON.stringify(D.torso.strokes)===JSON.stringify(SAMPLE.torso.strokes);
-const TLN=document.createElement('canvas');TLN.width=TLN.height=800;
-function torsoLine(x){const g=TLN.getContext('2d');g.setTransform(1,0,0,1,0,0);g.globalCompositeOperation='source-over';g.clearRect(0,0,800,800);g.drawImage(TSURF,0,0);g.globalCompositeOperation='source-in';g.fillStyle='#1b1b1b';g.fillRect(0,0,800,800);
- for(let i=0;i<12;i++){const a=i/12*Math.PI*2;x.drawImage(TLN,2.4*Math.cos(a),2.4*Math.sin(a),400,400)}}
 const PRESET={open:[0,0,0,0,0],fist:[1,1,1,1,1],point:[1,0,1,1,1],peace:[1,0,0,1,1],thumb:[0,1,1,1,1]};
 // pose panel: pick a limb, then set each bone's sideways and forward/back angle; dragging can also work forward/back
 let DRAGM='side',SEL='armL',STRAIGHT=false;
@@ -1368,7 +1311,7 @@ function drawPuppet(x,ang,lookW,blink,m,P){const a=((ang%360)+540)%360-180,mir=a
  x.save();x.rotate(LN);
  // hair behind the head goes behind the body too
  if(D.hair3&&(D.hair3.strokes.length||HLIVE)&&D.front.j){const hn0=D.front.j.neck,hs0=D.rig.head,nk0=jt.neck,ha0=((a+(P.headYaw||0))%360+540)%360-180;
-  x.save();x.translate(nk0[0],nk0[1]);x.rotate(P.headTilt||0);if(mir)x.scale(-1,1);x.scale(hs0,hs0);x.translate(-hn0[0],-hn0[1]);if(animeHead()&&info.front)x.translate(.3*info.front.w/2*.97*Math.sin(ha0*Math.PI/180),0);drawHair(x,ha0,P.pitch!==undefined?P.pitch:PITCH,false,HLIVE);x.restore()}
+  x.save();x.translate(nk0[0],nk0[1]);x.rotate(P.headTilt||0);if(mir)x.scale(-1,1);x.scale(hs0,hs0);x.translate(-hn0[0],-hn0[1]);drawHair(x,ha0,P.pitch!==undefined?P.pitch:PITCH,false,HLIVE);x.restore()}
  // torso + waist
  // torso: one constant shape (your front torso). The shirt, collar, belt and buckle wrap round it like the face does on the
  // head, the back comes round from behind, and the body narrows smoothly toward the side view. No swapping, no doubling.
@@ -1379,7 +1322,7 @@ function drawPuppet(x,ang,lookW,blink,m,P){const a=((ang%360)+540)%360-180,mir=a
    for(const [src,off] of [[cache.torso,0],[mine('torsoB')?cache.torsoB:SL.tback,Math.PI]]){const p=ph+r+off,kk=Math.cos(p);if(kk<=.01)continue;const X=cx0+R*Math.sin(p),w=kk/Math.max(.1,Math.cos(ph));
     tc.drawImage(src,i*2,cut*2,2,800-cut*2,(X-w/2-.4)*2,cut*2,(w+1.2)*2,800-cut*2)}}
   tc.globalCompositeOperation='destination-in';tc.drawImage(cache.torso,0,0);tc.globalCompositeOperation='source-over';
-  x.save();x.scale(D.rig.torso,D.rig.torso);x.translate(0,0);x.scale(k,1);x.translate(-hm[0],-hm[1]);if(OUTLT())torsoLine(x);x.drawImage(TSURF,0,0,400,400);x.restore()}
+  x.save();x.scale(D.rig.torso,D.rig.torso);x.translate(0,0);x.scale(k,1);x.translate(-hm[0],-hm[1]);x.drawImage(TSURF,0,0,400,400);x.restore()}
  // head sits on the neck
  const hn=D.front.j.neck,hs=D.rig.head,nk=jt.neck,tilt=P.headTilt||0;
  x.save();x.translate(nk[0],nk[1]);x.rotate(tilt);if(mir)x.scale(-1,1);x.scale(hs,hs);x.translate(-hn[0],-hn[1]);
@@ -1672,7 +1615,7 @@ const CHAR=['front','face','hback','ear','htop','eye','pupil','nose','mouth','mo
 $('blankAll').onclick=e=>{if(Date.now()-armedB<2500){for(const v of CHAR){D[v].strokes=[];bake(v);save(v)}rebuild();sliceAll();drawPaper();e.target.textContent='New blank character';armedB=0;
   $('hint').textContent='Blank character: draw each part on its tab (Head shape, Face, Torso, Arm, Hand, Leg, Foot side…). Joints stay where they were. Tap Sample on any tab to bring that part of the example back.'}
  else{armedB=Date.now();e.target.textContent='Tap again: clears every character drawing';setTimeout(()=>e.target.textContent='New blank character',2500)}};
-$('sampleAll').onclick=()=>{for(const v of CHAR){D[v]=clone(EXV(v));bake(v);save(v)}D.eyeSize=1.3;if($('eyes'))$('eyes').value=1.3;save();rebuild();sliceAll();drawPaper()};
+$('sampleAll').onclick=()=>{for(const v of CHAR){D[v]=clone(EXV(v));bake(v);save(v)}rebuild();sliceAll();drawPaper()};
 $('reset').onclick=()=>{if(view==='bg'){snap();D.bg=clone(SAMPLE.bgSample);bake('bg');save('bg');drawPaper();return}if(flt){flt=null;$('selrow').hidden=true}snap();D[view]=clone(EXV(view));bake(view);rebuild(view);save(view);drawPaper()};
 
 // turnaround sheet
