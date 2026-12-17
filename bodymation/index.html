@@ -131,23 +131,34 @@ faceMesh.setOptions({ maxNumFaces: 1, refineLandmarks: false, minDetectionConfid
 let lastPose = null, lastFace = null;
 let frames = 0, fpsTimer = performance.now(), fps = 0;
 
-pose.onResults(results => {
+let bodyDraw = null, bodyRaw = null, faceDraw = null;
+
+// Clear and redraw everything from the latest body and face results, so nothing trails.
+function render() {
   if (canvas.width !== video.videoWidth) { canvas.width = video.videoWidth; canvas.height = video.videoHeight; }
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (rawEl.checked && bodyRaw) drawBody(bodyRaw, 'rgba(255,90,90,0.7)', 2, false);
+  if (bodyDraw) drawBody(bodyDraw, '#fc6', 4, true);
+  if (faceDraw) drawFaceParts(faceDraw);
+}
+
+pose.onResults(results => {
   const t = performance.now();
   const lms = results.poseLandmarks;
   lastPose = lms || null;
   if (lms) {
-    if (rawEl.checked) drawBody(lms.map(p => hiddenPoint(p) ? null : p), 'rgba(255,90,90,0.7)', 2, false);
-    const out = lms.map((p, i) => {
+    bodyRaw = lms.map(p => hiddenPoint(p) ? null : p);
+    bodyDraw = lms.map((p, i) => {
       if (hiddenPoint(p)) { poseFilters[i] = { x: new OneEuro(), y: new OneEuro(), z: new OneEuro() }; return null; }
       const f = poseFilters[i];
       return { x: f.x.filter(p.x, t), y: f.y.filter(p.y, t), z: f.z.filter(p.z, t), visibility: p.visibility };
     });
-    drawBody(out, '#fc6', 4, true);
   } else {
+    bodyDraw = null; bodyRaw = null;
     poseFilters = newSet(33);
   }
   frames++;
+  render();
 });
 
 faceMesh.onResults(results => {
@@ -156,14 +167,15 @@ faceMesh.onResults(results => {
   lastFace = lms || null;
   if (lms) {
     if (!faceFilters || faceFilters.length !== lms.length) faceFilters = newSet(lms.length);
-    const out = lms.map((p, i) => {
+    faceDraw = lms.map((p, i) => {
       const f = faceFilters[i];
       return { x: f.x.filter(p.x, t), y: f.y.filter(p.y, t), z: f.z.filter(p.z, t) };
     });
-    drawFaceParts(out);
   } else {
+    faceDraw = null;
     faceFilters = null;
   }
+  render();
 });
 
 // Alternate frames: body on even frames, face on odd frames, so each model runs at half rate
