@@ -94,13 +94,35 @@ function newFilterSet(n) {
   return Array.from({ length: n }, () => ({ x: new OneEuro(), y: new OneEuro(), z: new OneEuro() }));
 }
 // hidden[i] = true means point i is out of frame or unreliable: skip it and reset its filter.
+// Spike rejection: each point's last 3 raw values; the median drops one-frame jumps
+// with at most one frame (~40 ms) of delay, so fast moves stay quick.
+const histSets = {};
+function medianOf(arr) {
+  const sorted = [...arr].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+}
 function smoothGroup(name, lms, t, hidden) {
-  if (!lms) { filterSets[name] = null; return null; }
-  if (!filterSets[name] || filterSets[name].length !== lms.length) filterSets[name] = newFilterSet(lms.length);
+  if (!lms) { filterSets[name] = null; histSets[name] = null; return null; }
+  if (!filterSets[name] || filterSets[name].length !== lms.length) {
+    filterSets[name] = newFilterSet(lms.length);
+    histSets[name] = lms.map(() => []);
+  }
   return lms.map((p, i) => {
-    if (hidden && hidden[i]) { filterSets[name][i] = { x: new OneEuro(), y: new OneEuro(), z: new OneEuro() }; return null; }
+    const h = histSets[name][i];
+    if (hidden && hidden[i]) {
+      filterSets[name][i] = { x: new OneEuro(), y: new OneEuro(), z: new OneEuro() };
+      h.length = 0;
+      return null;
+    }
+    h.push({ x: p.x, y: p.y, z: p.z });
+    if (h.length > 3) h.shift();
     const f = filterSets[name][i];
-    return { x: f.x.filter(p.x, t), y: f.y.filter(p.y, t), z: f.z.filter(p.z, t), visibility: p.visibility };
+    return {
+      x: f.x.filter(medianOf(h.map(v => v.x)), t),
+      y: f.y.filter(medianOf(h.map(v => v.y)), t),
+      z: f.z.filter(medianOf(h.map(v => v.z)), t),
+      visibility: p.visibility
+    };
   });
 }
 
