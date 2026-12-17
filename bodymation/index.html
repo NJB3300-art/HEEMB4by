@@ -23,14 +23,14 @@
   <h1>Bodymation tracker prototype</h1>
   <button id="start">Start camera</button>
   <label>Smoothing (min cutoff)
-    <input id="minCutoff" type="range" min="0.1" max="3" step="0.05" value="1.0">
-    <span id="minCutoffVal">1.00</span>
+    <input id="minCutoff" type="range" min="0.1" max="3" step="0.05" value="1.5">
+    <span id="minCutoffVal">1.50</span>
   </label>
   <label>Responsiveness (beta)
-    <input id="beta" type="range" min="0" max="0.2" step="0.002" value="0.02">
-    <span id="betaVal">0.020</span>
+    <input id="beta" type="range" min="0" max="0.3" step="0.002" value="0.08">
+    <span id="betaVal">0.080</span>
   </label>
-  <label><input id="raw" type="checkbox"> Show raw (unsmoothed)</label>
+  <label><input id="raw" type="checkbox"> Show raw body (unsmoothed)</label>
 </header>
 <div id="status">Press Start camera, then allow webcam access.</div>
 <div id="stage">
@@ -40,9 +40,12 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic/holistic.js" crossorigin="anonymous"></script>
 <script>
-// One Euro filter: smooths heavily when a joint is still, lets fast motion through.
+// One Euro filter: smooths heavily when a point is still, lets fast motion through.
+// Params live in a shared object so the sliders change every filter at once.
+const params = { minCutoff: 1.5, beta: 0.08, dCutoff: 1.0 };
+
 class LowPass {
   constructor() { this.y = null; this.s = null; }
   filter(v, alpha) {
@@ -52,18 +55,15 @@ class LowPass {
   }
 }
 class OneEuro {
-  constructor(minCutoff, beta, dCutoff = 1.0) {
-    this.minCutoff = minCutoff; this.beta = beta; this.dCutoff = dCutoff;
-    this.x = new LowPass(); this.dx = new LowPass(); this.lastT = null;
-  }
+  constructor() { this.x = new LowPass(); this.dx = new LowPass(); this.lastT = null; }
   alpha(cutoff, dt) { const tau = 1 / (2 * Math.PI * cutoff); return 1 / (1 + tau / dt); }
   filter(value, t) {
     if (this.lastT === null) { this.lastT = t; this.x.filter(value, 1); this.dx.filter(0, 1); return value; }
     const dt = Math.max((t - this.lastT) / 1000, 1e-3);
     this.lastT = t;
     const dValue = (value - (this.x.y ?? value)) / dt;
-    const edx = this.dx.filter(dValue, this.alpha(this.dCutoff, dt));
-    const cutoff = this.minCutoff + this.beta * Math.abs(edx);
+    const edx = this.dx.filter(dValue, this.alpha(params.dCutoff, dt));
+    const cutoff = params.minCutoff + params.beta * Math.abs(edx);
     return this.x.filter(value, this.alpha(cutoff, dt));
   }
 }
@@ -72,111 +72,94 @@ const video = document.getElementById('video');
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 const status = document.getElementById('status');
-const minCutoffEl = document.getElementById('minCutoff');
-const betaEl = document.getElementById('beta');
 const rawEl = document.getElementById('raw');
 
-const NUM_LANDMARKS = 33;
-let filters = null;   // one {x,y,z} One Euro filter set per landmark
-let lastLandmarks = null;
-let frames = 0, fpsTimer = performance.now(), fps = 0;
-
-function ensureFilters() {
-  const mc = +minCutoffEl.value, b = +betaEl.value;
-  if (!filters) {
-    filters = Array.from({ length: NUM_LANDMARKS }, () => ({
-      x: new OneEuro(mc, b), y: new OneEuro(mc, b), z: new OneEuro(mc, b)
-    }));
+// One filter set per group (pose, face, left hand, right hand), one per point.
+const filterSets = {};
+function smoothGroup(name, lms, t) {
+  if (!lms) return null;
+  if (!filterSets[name] || filterSets[name].length !== lms.length) {
+    filterSets[name] = lms.map(() => ({ x: new OneEuro(), y: new OneEuro(), z: new OneEuro() }));
   }
-  for (const f of filters) for (const k of ['x', 'y', 'z']) { f[k].minCutoff = mc; f[k].beta = b; }
-}
-
-// Landmark confidence drops, so hold the last good value instead of snapping to noise.
-function smooth(landmarks, t) {
-  ensureFilters();
-  return landmarks.map((p, i) => {
-    if (!p || (p.visibility ?? 1) < 0.5) {
-      return lastLandmarks ? lastLandmarks[i] : p;
-    }
-    const f = filters[i];
+  return lms.map((p, i) => {
+    const f = filterSets[name][i];
     return { x: f.x.filter(p.x, t), y: f.y.filter(p.y, t), z: f.z.filter(p.z, t), visibility: p.visibility };
   });
 }
 
-// Skeleton connections (MediaPipe pose indices).
-const BONES = [
-  [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
-  [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28],
-  [27, 31], [28, 32], [0, 11], [0, 12]
-];
+// The video is shown mirrored, so flip the landmarks to line up with it.
+const mirror = lms => lms.map(p => ({ x: 1 - p.x, y: p.y, z: p.z, visibility: p.visibility }));
 
-function drawSkeleton(lms, color) {
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  for (const [a, b] of BONES) {
-    const p = lms[a], q = lms[b];
-    if (!p || !q || (p.visibility ?? 1) < 0.5 || (q.visibility ?? 1) < 0.5) continue;
-    ctx.beginPath();
-    ctx.moveTo((1 - p.x) * canvas.width, p.y * canvas.height);
-    ctx.lineTo((1 - q.x) * canvas.width, q.y * canvas.height);
-    ctx.stroke();
-  }
-  for (const p of lms) {
-    if (!p || (p.visibility ?? 1) < 0.5) continue;
-    ctx.beginPath();
-    ctx.arc((1 - p.x) * canvas.width, p.y * canvas.height, 4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
+let frames = 0, fpsTimer = performance.now();
 
-const pose = new Pose({
-  locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${f}`
+const holistic = new Holistic({
+  locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic/${f}`
 });
-pose.setOptions({
+holistic.setOptions({
   modelComplexity: 1,          // 0 = fastest (phones), 2 = most accurate
-  smoothLandmarks: false,      // we do our own smoothing so you can tune it
+  smoothLandmarks: false,      // we smooth ourselves so the sliders work
+  refineFaceLandmarks: true,   // eyes, irises and lips get finer points
   minDetectionConfidence: 0.5,
   minTrackingConfidence: 0.5
 });
 
-pose.onResults(results => {
+holistic.onResults(results => {
   if (canvas.width !== video.videoWidth) {
     canvas.width = video.videoWidth; canvas.height = video.videoHeight;
   }
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  const raw = results.poseLandmarks;
-  if (raw) {
-    const t = performance.now();
-    const smoothed = smooth(raw, t);
-    if (rawEl.checked) drawSkeleton(raw, 'rgba(255,90,90,0.8)');
-    drawSkeleton(smoothed, '#6cf');
-    lastLandmarks = smoothed;
+  const t = performance.now();
+
+  // Raw body, optional, in red, for comparing lag.
+  if (rawEl.checked && results.poseLandmarks) {
+    drawConnectors(ctx, mirror(results.poseLandmarks), POSE_CONNECTIONS, { color: 'rgba(255,90,90,0.7)', lineWidth: 2 });
   }
+
+  const pose = smoothGroup('pose', results.poseLandmarks, t);
+  const face = smoothGroup('face', results.faceLandmarks, t);
+  const lh = smoothGroup('lh', results.leftHandLandmarks, t);
+  const rh = smoothGroup('rh', results.rightHandLandmarks, t);
+
+  if (face) {
+    // Full face mesh: faint triangles, then bright outlines for eyes, eyebrows, lips and face edge.
+    drawConnectors(ctx, mirror(face), FACEMESH_TESSELATION, { color: 'rgba(120,200,255,0.18)', lineWidth: 1 });
+    drawConnectors(ctx, mirror(face), FACEMESH_CONTOURS, { color: '#6cf', lineWidth: 2 });
+  }
+  if (pose) {
+    drawConnectors(ctx, mirror(pose), POSE_CONNECTIONS, { color: '#fc6', lineWidth: 4 });
+    drawLandmarks(ctx, mirror(pose), { color: '#fc6', lineWidth: 1, radius: 3 });
+  }
+  if (lh) drawConnectors(ctx, mirror(lh), HAND_CONNECTIONS, { color: '#9f9', lineWidth: 3 });
+  if (rh) drawConnectors(ctx, mirror(rh), HAND_CONNECTIONS, { color: '#9f9', lineWidth: 3 });
+
   frames++;
   const now = performance.now();
   if (now - fpsTimer > 1000) {
-    fps = Math.round(frames * 1000 / (now - fpsTimer));
+    const fps = Math.round(frames * 1000 / (now - fpsTimer));
     frames = 0; fpsTimer = now;
-    status.textContent = `Tracking at ~${fps} fps. Blue = smoothed, red = raw.`;
+    status.textContent = `Tracking at ~${fps} fps. Blue = face, yellow = body, green = hands, red = raw body.`;
   }
 });
 
 document.getElementById('start').addEventListener('click', async () => {
   status.textContent = 'Starting camera...';
   const camera = new Camera(video, {
-    onFrame: async () => { await pose.send({ image: video }); },
+    onFrame: async () => { await holistic.send({ image: video }); },
     width: 640, height: 480
   });
   await camera.start();
-  status.textContent = 'Camera running. Stand back so your whole body is in frame.';
+  status.textContent = 'Camera running. Stand back so your body, face and hands are in frame.';
 });
 
+const minCutoffEl = document.getElementById('minCutoff');
+const betaEl = document.getElementById('beta');
 minCutoffEl.addEventListener('input', () => {
-  document.getElementById('minCutoffVal').textContent = (+minCutoffEl.value).toFixed(2);
+  params.minCutoff = +minCutoffEl.value;
+  document.getElementById('minCutoffVal').textContent = params.minCutoff.toFixed(2);
 });
 betaEl.addEventListener('input', () => {
-  document.getElementById('betaVal').textContent = (+betaEl.value).toFixed(3);
+  params.beta = +betaEl.value;
+  document.getElementById('betaVal').textContent = params.beta.toFixed(3);
 });
 </script>
 </body>
