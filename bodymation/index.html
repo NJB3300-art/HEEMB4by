@@ -76,19 +76,50 @@ const rawEl = document.getElementById('raw');
 
 // One filter set per group (pose, face, left hand, right hand), one per point.
 const filterSets = {};
-function smoothGroup(name, lms, t) {
-  if (!lms) return null;
-  if (!filterSets[name] || filterSets[name].length !== lms.length) {
-    filterSets[name] = lms.map(() => ({ x: new OneEuro(), y: new OneEuro(), z: new OneEuro() }));
-  }
+function newFilterSet(n) {
+  return Array.from({ length: n }, () => ({ x: new OneEuro(), y: new OneEuro(), z: new OneEuro() }));
+}
+// hidden[i] = true means point i is out of frame or unreliable: skip it and reset its filter,
+// so when it comes back it starts fresh instead of sliding in from where it was.
+function smoothGroup(name, lms, t, hidden) {
+  if (!lms) { filterSets[name] = null; return null; }
+  if (!filterSets[name] || filterSets[name].length !== lms.length) filterSets[name] = newFilterSet(lms.length);
   return lms.map((p, i) => {
+    if (hidden && hidden[i]) { filterSets[name][i] = { x: new OneEuro(), y: new OneEuro(), z: new OneEuro() }; return null; }
     const f = filterSets[name][i];
     return { x: f.x.filter(p.x, t), y: f.y.filter(p.y, t), z: f.z.filter(p.z, t), visibility: p.visibility };
   });
 }
 
+// A body point is hidden if the model is unsure about it or it sits outside the frame.
+function bodyHidden(lms) {
+  return lms.map(p => p.visibility < 0.6 || p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1);
+}
+
 // The video is shown mirrored, so flip the landmarks to line up with it.
-const mirror = lms => lms.map(p => ({ x: 1 - p.x, y: p.y, z: p.z, visibility: p.visibility }));
+const mirror = lms => lms.map(p => p ? { x: 1 - p.x, y: p.y, z: p.z, visibility: p.visibility } : null);
+
+// Draw only the connections whose two ends are both present (not null).
+function drawBones(pts, connections, color, width) {
+  ctx.strokeStyle = color; ctx.lineWidth = width;
+  for (const [a, b] of connections) {
+    const p = pts[a], q = pts[b];
+    if (!p || !q) continue;
+    ctx.beginPath();
+    ctx.moveTo(p.x * canvas.width, p.y * canvas.height);
+    ctx.lineTo(q.x * canvas.width, q.y * canvas.height);
+    ctx.stroke();
+  }
+}
+function drawDots(pts, color, r) {
+  ctx.fillStyle = color;
+  for (const p of pts) {
+    if (!p) continue;
+    ctx.beginPath();
+    ctx.arc(p.x * canvas.width, p.y * canvas.height, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
 
 let frames = 0, fpsTimer = performance.now();
 
@@ -110,15 +141,18 @@ holistic.onResults(results => {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const t = performance.now();
 
-  // Raw body, optional, in red, for comparing lag.
+  // Raw body, optional, in red, for comparing lag. Hidden points are skipped here too.
   if (rawEl.checked && results.poseLandmarks) {
-    drawConnectors(ctx, mirror(results.poseLandmarks), POSE_CONNECTIONS, { color: 'rgba(255,90,90,0.7)', lineWidth: 2 });
+    const rawHidden = bodyHidden(results.poseLandmarks);
+    const rawPts = mirror(results.poseLandmarks).map((p, i) => rawHidden[i] ? null : p);
+    drawBones(rawPts, POSE_CONNECTIONS, 'rgba(255,90,90,0.7)', 2);
   }
 
-  const pose = smoothGroup('pose', results.poseLandmarks, t);
-  const face = smoothGroup('face', results.faceLandmarks, t);
-  const lh = smoothGroup('lh', results.leftHandLandmarks, t);
-  const rh = smoothGroup('rh', results.rightHandLandmarks, t);
+  const pose = smoothGroup('pose', results.poseLandmarks, t,
+    results.poseLandmarks ? bodyHidden(results.poseLandmarks) : null);
+  const face = smoothGroup('face', results.faceLandmarks, t, null);
+  const lh = smoothGroup('lh', results.leftHandLandmarks, t, null);
+  const rh = smoothGroup('rh', results.rightHandLandmarks, t, null);
 
   if (face) {
     // Full face mesh: faint triangles, then bright outlines for eyes, eyebrows, lips and face edge.
@@ -126,8 +160,9 @@ holistic.onResults(results => {
     drawConnectors(ctx, mirror(face), FACEMESH_CONTOURS, { color: '#6cf', lineWidth: 2 });
   }
   if (pose) {
-    drawConnectors(ctx, mirror(pose), POSE_CONNECTIONS, { color: '#fc6', lineWidth: 4 });
-    drawLandmarks(ctx, mirror(pose), { color: '#fc6', lineWidth: 1, radius: 3 });
+    const mp = mirror(pose);
+    drawBones(mp, POSE_CONNECTIONS, '#fc6', 4);
+    drawDots(mp, '#fc6', 3);
   }
   if (lh) drawConnectors(ctx, mirror(lh), HAND_CONNECTIONS, { color: '#9f9', lineWidth: 3 });
   if (rh) drawConnectors(ctx, mirror(rh), HAND_CONNECTIONS, { color: '#9f9', lineWidth: 3 });
