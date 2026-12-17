@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bodymation PC</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #0f0f14; color: #eee; }
+  header { padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; border-bottom: 1px solid #222; }
+  h1 { font-size: 18px; margin: 0 8px 0 0; }
+  h1 small { font-size: 12px; color: #9ad; font-weight: 400; }
+  label { font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  input[type=range] { width: 110px; }
+  button { padding: 6px 12px; font-size: 14px; border-radius: 8px; border: 1px solid #444; background: #22222c; color: #eee; cursor: pointer; }
+  button:hover { background: #2c2c3a; }
+  button.primary { background: #3a5bd9; border-color: #3a5bd9; }
+  select { padding: 4px; }
+  #status { font-size: 13px; padding: 8px 16px; color: #9ad; min-height: 20px; }
+  #link { display: none; margin: 0 16px 8px; padding: 10px 14px; border-radius: 10px; background: #1b2238; font-size: 14px; line-height: 1.5; }
+  #link b.code { font-size: 22px; letter-spacing: .15em; color: #fff; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 12px; padding: 0 16px 16px; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+  #stage { position: relative; width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; }
+  #stage video, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #stage video { opacity: .5; }
+  #stage.mirror video, #stage.mirror canvas { transform: scaleX(-1); }
+  #countdown { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; font-size: 110px; font-weight: 700; text-shadow: 0 2px 14px #000; pointer-events: none; }
+  aside { font-size: 13px; }
+  aside h2 { font-size: 13px; margin: 4px 0 8px; color: #aaa; font-weight: 600; }
+  .bar { margin-bottom: 8px; }
+  .bar span { display: flex; justify-content: space-between; }
+  .bar div { height: 8px; background: #222; border-radius: 4px; overflow: hidden; margin-top: 3px; }
+  .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #6cf, #f9a); }
+  #perf { margin-top: 14px; color: #aaa; line-height: 1.6; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Bodymation PC <small>v1</small></h1>
+  <button id="startLocal" class="primary">Use this webcam</button>
+  <label>Camera <select id="camera"><option value="">Default</option></select></label>
+  <button id="linkPhone">Connect phone camera</button>
+  <button id="scan">Scan my face</button>
+  <label>Height <input id="height" type="range" min="140" max="210" step="1" value="185"> <span id="heightVal"></span></label>
+  <label>Body model
+    <select id="model"><option value="full" selected>Accurate</option><option value="lite">Fast</option><option value="heavy">Best (slow)</option></select>
+  </label>
+  <label>Smoothing <input id="minCutoff" type="range" min="0.1" max="4" step="0.05" value="1.0"> <span id="minCutoffVal"></span></label>
+  <label>Responsiveness <input id="beta" type="range" min="0" max="1" step="0.01" value="0.3"> <span id="betaVal"></span></label>
+  <label><input id="faceOn" type="checkbox" checked> Face</label>
+  <label><input id="meshOn" type="checkbox" checked> Full face mesh</label>
+  <label><input id="handsOn" type="checkbox" checked> Hands</label>
+  <label><input id="mirrorOn" type="checkbox" checked> Mirror</label>
+</header>
+<div id="status">Loading tracking models...</div>
+<div id="link"></div>
+<main>
+  <div id="stage" class="mirror">
+    <video id="video" playsinline muted autoplay></video>
+    <canvas id="canvas"></canvas>
+    <div id="countdown"></div>
+  </div>
+  <aside>
+    <h2>Face (after scan, relative to your neutral face)</h2>
+    <div id="bars"></div>
+    <div id="perf"></div>
+  </aside>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script type="module">
+import { FilesetResolver, PoseLandmarker, FaceLandmarker, HandLandmarker }
+  from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const MODELS = "https://storage.googleapis.com/mediapipe-models";
+const POSE_URL = v => `${MODELS}/pose_landmarker/pose_landmarker_${v}/float16/1/pose_landmarker_${v}.task`;
+const FACE_URL = `${MODELS}/face_landmarker/face_landmarker/float16/1/face_landmarker.task`;
+const HAND_URL = `${MODELS}/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`;
+
+const $ = id => document.getElementById(id);
+const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
+const status = msg => { $('status').textContent = msg; };
+
+// ---------- One Euro filter: steady when still, quick when moving ----------
+const params = { minCutoff: 1.0, beta: 0.3, dCutoff: 1.0 };
+class LowPass {
+  constructor() { this.y = null; this.s = null; }
+  filter(v, a) { this.s = this.y === null ? v : a * v + (1 - a) * this.s; this.y = v; return this.s; }
+}
+class OneEuro {
+  constructor() { this.x = new LowPass(); this.dx = new LowPass(); this.t = null; }
+  alpha(c, dt) { const tau = 1 / (2 * Math.PI * c); return 1 / (1 + tau / dt); }
+  filter(v, t) {
+    if (this.t === null) { this.t = t; this.x.filter(v, 1); this.dx.filter(0, 1); return v; }
+    const dt = Math.max((t - this.t) / 1000, 1e-3); this.t = t;
+    const d = this.dx.filter((v - (this.x.y ?? v)) / dt, this.alpha(params.dCutoff, dt));
+    return this.x.filter(v, this.alpha(params.minCutoff + params.beta * Math.abs(d), dt));
+  }
+}
+// One filter bank per tracked group. A point that is hidden is dropped and its
+// filter reset, so it never slides back in from a stale spot.
+const banks = {};
+function smooth(key, lms, t, hidden) {
+  if (!lms) { delete banks[key]; return null; }
+  let b = banks[key];
+  if (!b || b.length !== lms.length) b = banks[key] = lms.map(() => null);
+  return lms.map((p, i) => {
+    if (hidden && hidden(p)) { b[i] = null; return null; }
+    if (!b[i]) b[i] = [new OneEuro(), new OneEuro(), new OneEuro()];
+    const f = b[i];
+    return { x: f[0].filter(p.x, t), y: f[1].filter(p.y, t), z: f[2].filter(p.z, t) };
+  });
+}
+const poseHidden = p => (p.visibility ?? 1) < 0.5 || p.x < -0.02 || p.x > 1.02 || p.y < -0.02 || p.y > 1.02;
+
+// ---------- Models (GPU first, CPU if the GPU path fails) ----------
+let vision, pose, face, hands, delegateUsed = 'GPU';
+async function make(Cls, path, extra) {
+  const base = d => ({ baseOptions: { modelAssetPath: path, delegate: d }, runningMode: 'VIDEO', ...extra });
+  try { return await Cls.createFromOptions(vision, base('GPU')); }
+  catch (e) { delegateUsed = 'CPU'; return await Cls.createFromOptions(vision, base('CPU')); }
+}
+async function loadPose(variant) {
+  if (pose) pose.close();
+  pose = null;
+  pose = await make(PoseLandmarker, POSE_URL(variant), { numPoses: 1, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
+}
+async function init() {
+  vision = await FilesetResolver.forVisionTasks(WASM);
+  await loadPose($('model').value);
+  face = await make(FaceLandmarker, FACE_URL, { numFaces: 1, outputFaceBlendshapes: true });
+  hands = await make(HandLandmarker, HAND_URL, { numHands: 2 });
+  status(`Models ready (${delegateUsed}). Pick "Use this webcam" or "Connect phone camera".`);
+}
+
+// ---------- Saved scan ----------
+const SCAN_KEY = 'bodymation-pc-scan-v1';
+let scan = null;
+try { scan = JSON.parse(localStorage.getItem(SCAN_KEY) || 'null'); } catch (e) {}
+const saveScan = () => { try { localStorage.setItem(SCAN_KEY, JSON.stringify(scan)); } catch (e) {} };
+
+// ---------- Camera sources ----------
+let localStream = null;
+function useStream(stream, label) {
+  if (localStream && localStream !== stream) localStream.getTracks().forEach(t => t.stop());
+  localStream = stream;
+  video.srcObject = stream;
+  video.play().catch(() => {});
+  status(`Camera: ${label}. Stand back so your whole body is in view, then press "Scan my face".`);
+}
+video.addEventListener('loadedmetadata', () => {
+  if (video.videoWidth) $('stage').style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+});
+async function listCameras() {
+  const sel = $('camera');
+  const keep = sel.value;
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  sel.innerHTML = '<option value="">Default</option>' +
+    devs.map((d, i) => `<option value="${d.deviceId}">${d.label || 'Camera ' + (i + 1)}</option>`).join('');
+  sel.value = keep;
+}
+async function openLocal() {
+  const id = $('camera').value;
+  const v = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+  if (id) v.deviceId = { exact: id };
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: v, audio: false });
+    useStream(s, s.getVideoTracks()[0].label || 'webcam');
+    await listCameras();
+    $('mirrorOn').checked = true; $('stage').classList.add('mirror');
+  } catch (e) { status('Could not open the camera: ' + e.message); }
+}
+$('startLocal').onclick = openLocal;
+$('camera').onchange = openLocal;
+
+// Phone link: this page waits for a call; the phone page sends its camera over WebRTC.
+let peer = null;
+$('linkPhone').onclick = () => {
+  if (peer) peer.destroy();
+  const code = Math.random().toString(36).slice(2, 6).toUpperCase();
+  peer = new Peer('bodymation-' + code);
+  const box = $('link');
+  box.style.display = 'block';
+  box.textContent = 'Setting up the link...';
+  peer.on('open', () => {
+    const url = location.href.replace(/\/pc\/?(index\.html)?(\?.*)?(#.*)?$/, '/cam/');
+    box.innerHTML = `On your phone (same Wi-Fi is best), open <b>${url}</b><br>and enter this code: <b class="code">${code}</b>`;
+  });
+  peer.on('call', call => {
+    call.answer();
+    call.on('stream', s => {
+      useStream(s, 'phone');
+      box.innerHTML = `Phone connected (code <b>${code}</b>).`;
+      $('mirrorOn').checked = false; $('stage').classList.remove('mirror');
+    });
+    call.on('close', () => status('Phone disconnected.'));
+  });
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id') { $('linkPhone').onclick(); return; }
+    box.textContent = 'Link error: ' + e.type + '. Try again.';
+  });
+};
+
+// ---------- Drawing ----------
+const C = {
+  body: PoseLandmarker.POSE_CONNECTIONS.filter(c => c.start > 10 && c.end > 10),
+  tess: FaceLandmarker.FACE_LANDMARKS_TESSELATION,
+  oval: FaceLandmarker.FACE_LANDMARKS_FACE_OVAL,
+  eyes: [...FaceLandmarker.FACE_LANDMARKS_LEFT_EYE, ...FaceLandmarker.FACE_LANDMARKS_RIGHT_EYE],
+  brows: [...FaceLandmarker.FACE_LANDMARKS_LEFT_EYEBROW, ...FaceLandmarker.FACE_LANDMARKS_RIGHT_EYEBROW],
+  irises: [...FaceLandmarker.FACE_LANDMARKS_LEFT_IRIS, ...FaceLandmarker.FACE_LANDMARKS_RIGHT_IRIS],
+  lips: FaceLandmarker.FACE_LANDMARKS_LIPS,
+  hand: HandLandmarker.HAND_CONNECTIONS
+};
+function lines(pts, conns, color, w) {
+  if (!pts) return;
+  const W = canvas.width, H = canvas.height;
+  ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath();
+  for (const c of conns) {
+    const a = pts[c.start], b = pts[c.end];
+    if (!a || !b) continue;
+    ctx.moveTo(a.x * W, a.y * H); ctx.lineTo(b.x * W, b.y * H);
+  }
+  ctx.stroke();
+}
+function dots(pts, color, r, from = 0) {
+  if (!pts) return;
+  ctx.fillStyle = color;
+  for (let i = from; i < pts.length; i++) {
+    const p = pts[i]; if (!p) continue;
+    ctx.beginPath(); ctx.arc(p.x * canvas.width, p.y * canvas.height, r, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+// ---------- Face readout ----------
+const SHOW = [['eyeBlinkLeft', 'Blink L'], ['eyeBlinkRight', 'Blink R'], ['jawOpen', 'Mouth open'],
+  ['mouthSmileLeft', 'Smile L'], ['mouthSmileRight', 'Smile R'], ['browInnerUp', 'Brows up'], ['mouthPucker', 'Pucker']];
+$('bars').innerHTML = SHOW.map(([k, n]) => `<div class="bar"><span>${n}<em id="v-${k}">0</em></span><div><i id="b-${k}"></i></div></div>`).join('');
+function showFace(cats) {
+  const by = {};
+  for (const c of cats) by[c.categoryName] = c.score;
+  for (const [k] of SHOW) {
+    let v = by[k] ?? 0;
+    const base = scan && scan.blendBase ? (scan.blendBase[k] ?? 0) : 0;
+    v = Math.max(0, Math.min(1, (v - base) / Math.max(1e-3, 1 - base)));
+    $('b-' + k).style.width = (v * 100).toFixed(0) + '%';
+    $('v-' + k).textContent = v.toFixed(2);
+  }
+}
+
+// ---------- Main loop: all models on the same frame, then one clean redraw ----------
+let lastTime = -1, frames = 0, fpsT = performance.now(), msSum = 0;
+let latest = { poseRaw: null, world: null, faceRaw: null, blend: null };
+function loop() {
+  requestAnimationFrame(loop);
+  if (!pose || !face || !hands || !video.srcObject || video.readyState < 2) return;
+  if (video.currentTime === lastTime) return;
+  lastTime = video.currentTime;
+
+  if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  }
+  const t = performance.now();
+  const pr = pose.detectForVideo(video, t);
+  const fr = $('faceOn').checked ? face.detectForVideo(video, t) : null;
+  const hr = $('handsOn').checked ? hands.detectForVideo(video, t) : null;
+  msSum += performance.now() - t;
+
+  latest.poseRaw = pr.landmarks[0] || null;
+  latest.world = pr.worldLandmarks[0] || null;
+  latest.faceRaw = fr && fr.faceLandmarks[0] || null;
+  latest.blend = fr && fr.faceBlendshapes[0] ? fr.faceBlendshapes[0].categories : null;
+
+  const body = smooth('pose', latest.poseRaw, t, poseHidden);
+  const faceSm = smooth('face', latest.faceRaw, t, null);
+  const handSm = [];
+  if (hr) {
+    const seen = new Set();
+    hr.landmarks.forEach((lm, i) => {
+      const side = hr.handednesses[i]?.[0]?.categoryName || ('h' + i);
+      seen.add(side);
+      handSm.push(smooth('hand-' + side, lm, t, null));
+    });
+    for (const s of ['Left', 'Right']) if (!seen.has(s)) delete banks['hand-' + s];
+  }
+
+  const lw = Math.max(1.5, canvas.width / 400);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (faceSm) {
+    if ($('meshOn').checked) lines(faceSm, C.tess, 'rgba(120,200,255,0.28)', 1);
+    lines(faceSm, C.oval, '#6cf', lw);
+    lines(faceSm, C.brows, '#e6e6ff', lw);
+    lines(faceSm, C.eyes, '#6cf', lw);
+    lines(faceSm, C.irises, '#fff', lw);
+    lines(faceSm, C.lips, '#f9a', lw);
+  }
+  lines(body, C.body, '#fc6', lw * 2.2);
+  dots(body, '#fc6', lw * 1.8, 11);
+  for (const h of handSm) { lines(h, C.hand, '#9f9', lw * 1.4); dots(h, '#9f9', lw); }
+  if (latest.blend) showFace(latest.blend);
+
+  frames++;
+  const now = performance.now();
+  if (now - fpsT > 1000) {
+    const fps = frames * 1000 / (now - fpsT);
+    $('perf').innerHTML = `Tracking: <b>${fps.toFixed(0)} fps</b><br>Model time: ${(msSum / frames).toFixed(1)} ms/frame<br>Runs on: ${delegateUsed}<br>Video: ${video.videoWidth}×${video.videoHeight}` +
+      (scan ? `<br>Scan: ${scan.heightCm} cm` + (scan.scale ? `, scale ×${scan.scale.toFixed(2)}` : '') : '<br>No face scan yet');
+    frames = 0; msSum = 0; fpsT = now;
+  }
+}
+
+// ---------- Face scan: neutral face, eye/mouth baseline, height scale ----------
+let scanning = false;
+$('scan').onclick = () => {
+  if (scanning) return;
+  if (!video.srcObject) { status('Start a camera first.'); return; }
+  scanning = true;
+  let n = 3; const cd = $('countdown');
+  cd.style.display = 'flex'; cd.textContent = n;
+  status('Stand still, look at the camera, relaxed face...');
+  const tick = setInterval(() => {
+    if (--n > 0) { cd.textContent = n; return; }
+    clearInterval(tick); cd.textContent = '●';
+    const faces = [], blends = [], heights = [];
+    let ticks = 0;
+    const grab = setInterval(() => {
+      ticks++;
+      if (latest.faceRaw) faces.push(latest.faceRaw.map(p => ({ x: p.x, y: p.y, z: p.z })));
+      if (latest.blend) blends.push(latest.blend);
+      const w = latest.world, r = latest.poseRaw;
+      if (w && r && (r[29].visibility ?? 0) > 0.5 && (r[30].visibility ?? 0) > 0.5 && (r[0].visibility ?? 0) > 0.5) {
+        // Nose to heels in metres, plus the head above the nose (about 7% of height).
+        heights.push(((w[29].y + w[30].y) / 2 - w[0].y) * 1.07 * 100);
+      }
+      if (ticks >= 30) {   // about 2 seconds
+        clearInterval(grab); cd.style.display = 'none'; scanning = false;
+        if (!faces.length) { status('No face seen. Face the camera and try again.'); return; }
+        const neutralFace = faces[0].map((_, i) => {
+          let x = 0, y = 0, z = 0;
+          for (const f of faces) { x += f[i].x; y += f[i].y; z += f[i].z; }
+          return { x: x / faces.length, y: y / faces.length, z: z / faces.length };
+        });
+        const blendBase = {};
+        for (const b of blends) for (const c of b) blendBase[c.categoryName] = (blendBase[c.categoryName] || 0) + c.score / blends.length;
+        const heightCm = +$('height').value;
+        let scale = null, measured = null;
+        if (heights.length >= 5) {
+          heights.sort((a, b) => a - b);
+          measured = heights[Math.floor(heights.length / 2)];
+          scale = heightCm / measured;
+        }
+        scan = { heightCm, neutralFace, blendBase, measuredCm: measured, scale, savedAt: new Date().toISOString() };
+        saveScan();
+        status(measured
+          ? `Scan saved. Tracker measured about ${measured.toFixed(0)} cm; scaled to your ${heightCm} cm.`
+          : `Face scan saved. Height scale needs your whole body (head to feet) in view; scan again from further back to set it.`);
+      }
+    }, 66);
+  }, 1000);
+};
+
+// ---------- Controls ----------
+function showHeight() {
+  const cm = +$('height').value, inch = Math.round(cm / 2.54);
+  $('heightVal').textContent = `${Math.floor(inch / 12)}'${inch % 12}" (${cm} cm)`;
+  if (scan) { scan.heightCm = cm; if (scan.measuredCm) scan.scale = cm / scan.measuredCm; saveScan(); }
+}
+if (scan && scan.heightCm) $('height').value = scan.heightCm;
+showHeight();
+$('height').oninput = showHeight;
+const sliders = () => {
+  params.minCutoff = +$('minCutoff').value; params.beta = +$('beta').value;
+  $('minCutoffVal').textContent = params.minCutoff.toFixed(2);
+  $('betaVal').textContent = params.beta.toFixed(2);
+};
+$('minCutoff').oninput = sliders; $('beta').oninput = sliders; sliders();
+$('mirrorOn').onchange = e => $('stage').classList.toggle('mirror', e.target.checked);
+$('model').onchange = async e => {
+  status('Switching body model...');
+  try { await loadPose(e.target.value); delete banks.pose; status('Body model switched.'); }
+  catch (err) { status('Could not load that model: ' + err.message); }
+};
+
+init().then(() => requestAnimationFrame(loop)).catch(e => status('Could not load tracking: ' + e.message));
+</script>
+</body>
+</html>

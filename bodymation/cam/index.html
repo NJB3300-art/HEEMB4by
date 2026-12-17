@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bodymation phone camera</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #0f0f14; color: #eee; text-align: center; }
+  h1 { font-size: 20px; margin: 20px 0 6px; }
+  p { color: #aaa; font-size: 14px; margin: 0 16px 14px; }
+  .row { display: flex; gap: 8px; justify-content: center; align-items: center; margin: 10px 16px; flex-wrap: wrap; }
+  input { font-size: 26px; width: 150px; text-align: center; letter-spacing: .2em; text-transform: uppercase; padding: 8px; border-radius: 10px; border: 1px solid #444; background: #1b1b24; color: #fff; }
+  button, select { font-size: 17px; padding: 10px 16px; border-radius: 10px; border: 1px solid #444; background: #22222c; color: #eee; }
+  button.primary { background: #3a5bd9; border-color: #3a5bd9; }
+  video { width: 100%; max-height: 60vh; object-fit: contain; background: #000; margin-top: 10px; }
+  #status { color: #9ad; font-size: 14px; margin: 8px 16px; }
+</style>
+</head>
+<body>
+<h1>Bodymation phone camera</h1>
+<p>Sends this phone's camera to Bodymation on your PC. Open "Connect phone camera" on the PC to get a code.</p>
+<div class="row">
+  <input id="code" maxlength="4" placeholder="CODE" autocomplete="off">
+  <select id="facing"><option value="environment">Back camera</option><option value="user">Front camera</option></select>
+</div>
+<div class="row"><button id="go" class="primary">Connect</button></div>
+<div id="status">Getting ready...</div>
+<video id="preview" playsinline muted autoplay></video>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const status = m => { $('status').textContent = m; };
+let peer = null, ready = false, stream = null, call = null, wake = null;
+
+peer = new Peer();
+peer.on('open', () => { ready = true; status('Ready. Enter the code from your PC and press Connect.'); });
+peer.on('error', e => status('Link error: ' + e.type + '. Check the code and try again.'));
+
+if (location.hash.length > 1) $('code').value = location.hash.slice(1).toUpperCase();
+
+$('go').onclick = async () => {
+  const code = $('code').value.trim().toUpperCase();
+  if (code.length !== 4) { status('Enter the 4-letter code shown on your PC.'); return; }
+  if (!ready) { status('Still getting ready, try again in a second.'); return; }
+  try {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: $('facing').value, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      audio: false
+    });
+  } catch (e) { status('Could not open the camera: ' + e.message); return; }
+  $('preview').srcObject = stream;
+  if (call) call.close();
+  call = peer.call('bodymation-' + code, stream);
+  status('Connecting to your PC...');
+  call.on('stream', () => {});
+  call.peerConnection && call.peerConnection.addEventListener('connectionstatechange', () => {
+    const s = call.peerConnection.connectionState;
+    if (s === 'connected') status('Connected. Keep this page open; tracking runs on your PC.');
+    if (s === 'failed' || s === 'disconnected') status('Connection lost. Press Connect to try again.');
+  });
+  try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+};
+</script>
+</body>
+</html>
