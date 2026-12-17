@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bodymation Tracker Prototype</title>
+<title>Bodymation: body skeleton</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #eee; }
@@ -11,271 +11,124 @@
   h1 { font-size: 18px; margin: 0; }
   label { font-size: 13px; display: flex; gap: 6px; align-items: center; }
   input[type=range] { width: 140px; }
-  input[type=number] { width: 80px; }
+  button { padding: 6px 12px; font-size: 14px; }
   #stage { position: relative; width: 100%; max-width: 960px; margin: 0 auto; aspect-ratio: 4 / 3; }
-  /* The video and canvas share one box and one fit mode, so landmarks line up with the picture. */
   #stage video, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   #stage video { transform: scaleX(-1); opacity: 0.45; }
-  #countdown { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; font-size: 96px; font-weight: 700; color: #fff; text-shadow: 0 2px 12px #000; pointer-events: none; }
   #status { font-size: 13px; padding: 8px 16px; color: #9ad; }
-  button { padding: 6px 12px; font-size: 14px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Bodymation tracker prototype</h1>
+  <h1>Bodymation body skeleton</h1>
   <button id="start">Start camera</button>
   <label>Camera <select id="camera"></select></label>
-  <button id="scan">Scan my face</button>
-  <label>Height
-    <input id="height" type="range" min="140" max="210" step="1" value="185">
-    <span id="heightVal">6'1" (185 cm)</span>
-  </label>
-  <label>Smoothing (min cutoff)
-    <input id="minCutoff" type="range" min="0.1" max="3" step="0.05" value="0.8">
-    <span id="minCutoffVal">0.80</span>
-  </label>
-  <label>Responsiveness (beta)
-    <input id="beta" type="range" min="0" max="0.3" step="0.002" value="0.15">
-    <span id="betaVal">0.150</span>
-  </label>
-  <label><input id="raw" type="checkbox"> Show raw body (unsmoothed)</label>
+  <label>Smoothing <input id="minCutoff" type="range" min="0.1" max="3" step="0.05" value="0.8"> <span id="minCutoffVal">0.80</span></label>
+  <label>Responsiveness <input id="beta" type="range" min="0" max="0.3" step="0.002" value="0.15"> <span id="betaVal">0.150</span></label>
+  <label><input id="raw" type="checkbox"> Show raw (red)</label>
 </header>
-<div id="status">Set your height, press Start camera, then Scan my face while standing still.</div>
+<div id="status">Press Start camera. Stand so your whole body is in frame.</div>
 <div id="stage">
   <video id="video" playsinline muted></video>
   <canvas id="canvas"></canvas>
-  <div id="countdown"></div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic/holistic.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
 <script>
-// One Euro filter: smooths heavily when a point is still, lets fast motion through.
+// One Euro filter: steady when a joint is still, quick when it moves.
 const params = { minCutoff: 0.8, beta: 0.15, dCutoff: 1.0 };
-
 class LowPass {
   constructor() { this.y = null; this.s = null; }
-  filter(v, alpha) {
-    this.s = this.y === null ? v : alpha * v + (1 - alpha) * this.s;
-    this.y = v;
-    return this.s;
-  }
+  filter(v, a) { this.s = this.y === null ? v : a * v + (1 - a) * this.s; this.y = v; return this.s; }
 }
 class OneEuro {
   constructor() { this.x = new LowPass(); this.dx = new LowPass(); this.lastT = null; }
-  alpha(cutoff, dt) { const tau = 1 / (2 * Math.PI * cutoff); return 1 / (1 + tau / dt); }
-  filter(value, t) {
-    if (this.lastT === null) { this.lastT = t; this.x.filter(value, 1); this.dx.filter(0, 1); return value; }
+  alpha(c, dt) { const tau = 1 / (2 * Math.PI * c); return 1 / (1 + tau / dt); }
+  filter(v, t) {
+    if (this.lastT === null) { this.lastT = t; this.x.filter(v, 1); this.dx.filter(0, 1); return v; }
     const dt = Math.max((t - this.lastT) / 1000, 1e-3);
     this.lastT = t;
-    const dValue = (value - (this.x.y ?? value)) / dt;
-    const edx = this.dx.filter(dValue, this.alpha(params.dCutoff, dt));
-    const cutoff = params.minCutoff + params.beta * Math.abs(edx);
-    return this.x.filter(value, this.alpha(cutoff, dt));
+    const edx = this.dx.filter((v - (this.x.y ?? v)) / dt, this.alpha(params.dCutoff, dt));
+    return this.x.filter(v, this.alpha(params.minCutoff + params.beta * Math.abs(edx), dt));
   }
 }
+const newSet = () => Array.from({ length: 33 }, () => ({ x: new OneEuro(), y: new OneEuro(), z: new OneEuro() }));
+let filters = newSet();
 
 const video = document.getElementById('video');
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 const status = document.getElementById('status');
 const rawEl = document.getElementById('raw');
-const countdownEl = document.getElementById('countdown');
-const heightEl = document.getElementById('height');
 
-// Saved scan: your height and a neutral-face average. Kept in this browser only.
-const SCAN_KEY = 'bodymation-scan-v1';
-let scan = JSON.parse(localStorage.getItem(SCAN_KEY) || 'null');
+// Body bones (MediaPipe pose indices), drawn only between points that are visible.
+const BONES = [
+  [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
+  [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28],
+  [27, 31], [28, 32], [0, 11], [0, 12]
+];
+const hiddenPoint = p => p.visibility < 0.6 || p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1;
 
-// One filter set per group (pose, face, left hand, right hand), one per point.
-const filterSets = {};
-function newFilterSet(n) {
-  return Array.from({ length: n }, () => ({ x: new OneEuro(), y: new OneEuro(), z: new OneEuro() }));
-}
-// hidden[i] = true means point i is out of frame or unreliable: skip it and reset its filter.
-// Spike rejection: each point's last 3 raw values; the median drops one-frame jumps
-// with at most one frame (~40 ms) of delay, so fast moves stay quick.
-const histSets = {};
-function medianOf(arr) {
-  const sorted = [...arr].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)];
-}
-function smoothGroup(name, lms, t, hidden) {
-  if (!lms) { filterSets[name] = null; histSets[name] = null; return null; }
-  if (!filterSets[name] || filterSets[name].length !== lms.length) {
-    filterSets[name] = newFilterSet(lms.length);
-    histSets[name] = lms.map(() => []);
-  }
-  return lms.map((p, i) => {
-    const h = histSets[name][i];
-    if (hidden && hidden[i]) {
-      filterSets[name][i] = { x: new OneEuro(), y: new OneEuro(), z: new OneEuro() };
-      h.length = 0;
-      return null;
-    }
-    h.push({ x: p.x, y: p.y, z: p.z });
-    if (h.length > 3) h.shift();
-    const f = filterSets[name][i];
-    return {
-      x: f.x.filter(medianOf(h.map(v => v.x)), t),
-      y: f.y.filter(medianOf(h.map(v => v.y)), t),
-      z: f.z.filter(medianOf(h.map(v => v.z)), t),
-      visibility: p.visibility
-    };
-  });
-}
-
-function bodyHidden(lms) {
-  return lms.map(p => p.visibility < 0.6 || p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1);
-}
-
-const mirror = lms => lms.map(p => p ? { x: 1 - p.x, y: p.y, z: p.z, visibility: p.visibility } : null);
-
-function drawBones(pts, connections, color, width) {
-  ctx.strokeStyle = color; ctx.lineWidth = width;
-  for (const [a, b] of connections) {
+function draw(pts, color, width, dots) {
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.fillStyle = color;
+  for (const [a, b] of BONES) {
     const p = pts[a], q = pts[b];
     if (!p || !q) continue;
     ctx.beginPath();
-    ctx.moveTo(p.x * canvas.width, p.y * canvas.height);
-    ctx.lineTo(q.x * canvas.width, q.y * canvas.height);
+    ctx.moveTo((1 - p.x) * canvas.width, p.y * canvas.height);
+    ctx.lineTo((1 - q.x) * canvas.width, q.y * canvas.height);
     ctx.stroke();
   }
-}
-function drawDots(pts, color, r) {
-  ctx.fillStyle = color;
-  for (const p of pts) {
+  if (dots) for (const p of pts) {
     if (!p) continue;
-    ctx.beginPath();
-    ctx.arc(p.x * canvas.width, p.y * canvas.height, r, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.beginPath(); ctx.arc((1 - p.x) * canvas.width, p.y * canvas.height, 4, 0, Math.PI * 2); ctx.fill();
   }
 }
 
-// --- Face scan -------------------------------------------------------------
-// Averages face points over about 2 seconds of a still, neutral face.
-let scanning = false;
-let scanSamples = [];
-let lastFace = null;   // latest raw face landmarks, used by the scan
-let lastPose = null;   // latest raw pose landmarks, used for the height check
-
-function averageFaces(samples) {
-  const n = samples[0].length;
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    let x = 0, y = 0, z = 0;
-    for (const s of samples) { x += s[i].x; y += s[i].y; z += s[i].z; }
-    out.push({ x: x / samples.length, y: y / samples.length, z: z / samples.length });
-  }
-  return out;
-}
-
-function runScan() {
-  if (scanning) return;
-  if (!lastFace) { status.textContent = 'Start the camera first, and make sure your face is in view.'; return; }
-  scanning = true;
-  let count = 3;
-  countdownEl.style.display = 'flex';
-  countdownEl.textContent = count;
-  status.textContent = 'Hold still with a neutral face...';
-  const tick = setInterval(() => {
-    count--;
-    if (count > 0) { countdownEl.textContent = count; return; }
-    clearInterval(tick);
-    countdownEl.style.display = 'none';
-    scanSamples = [];
-    // Collect for about 2 seconds, then save.
-    const collect = setInterval(() => {
-      if (lastFace) scanSamples.push(lastFace.map(p => ({ x: p.x, y: p.y, z: p.z })));
-      if (scanSamples.length >= 40) {
-        clearInterval(collect);
-        scanning = false;
-        const heightCm = +heightEl.value;
-        scan = { heightCm, neutralFace: averageFaces(scanSamples), savedAt: new Date().toISOString() };
-        localStorage.setItem(SCAN_KEY, JSON.stringify(scan));
-        status.textContent = `Scan saved for a ${heightCm} cm body. Start moving.`;
-      }
-    }, 50);
-  }, 1000);
-}
-
-// Body height in screen units (nose to the average ankle), used to check the scale.
-function bodyUnits(pose) {
-  if (!pose) return null;
-  const nose = pose[0];
-  const ankles = [pose[27], pose[28]].filter(p => p && p.visibility >= 0.6);
-  if (!nose || ankles.length === 0) return null;
-  const ankleY = ankles.reduce((s, p) => s + p.y, 0) / ankles.length;
-  return Math.abs(ankleY - nose.y);
-}
-
-// --- Tracking --------------------------------------------------------------
-let frames = 0, fpsTimer = performance.now();
-
-const holistic = new Holistic({
-  locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic/${f}`
-});
-holistic.setOptions({
-  modelComplexity: 1,
+const pose = new Pose({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${f}` });
+pose.setOptions({
+  modelComplexity: 1,          // body only: much lighter than the full holistic model
   smoothLandmarks: false,
-  refineFaceLandmarks: true,
   minDetectionConfidence: 0.5,
   minTrackingConfidence: 0.5
 });
 
-holistic.onResults(results => {
-  if (canvas.width !== video.videoWidth) {
-    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-  }
+let frames = 0, fpsTimer = performance.now();
+pose.onResults(results => {
+  if (canvas.width !== video.videoWidth) { canvas.width = video.videoWidth; canvas.height = video.videoHeight; }
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const t = performance.now();
+  const lms = results.poseLandmarks;
 
-  lastFace = results.faceLandmarks || null;
-  lastPose = results.poseLandmarks || null;
-
-  if (rawEl.checked && results.poseLandmarks) {
-    const rawHidden = bodyHidden(results.poseLandmarks);
-    const rawPts = mirror(results.poseLandmarks).map((p, i) => rawHidden[i] ? null : p);
-    drawBones(rawPts, POSE_CONNECTIONS, 'rgba(255,90,90,0.7)', 2);
+  if (lms) {
+    if (rawEl.checked) draw(lms.map(p => hiddenPoint(p) ? null : p), 'rgba(255,90,90,0.7)', 2, false);
+    // Hidden points are skipped and their filters reset, so they don't slide back in from stale spots.
+    const out = lms.map((p, i) => {
+      if (hiddenPoint(p)) { filters[i] = { x: new OneEuro(), y: new OneEuro(), z: new OneEuro() }; return null; }
+      const f = filters[i];
+      return { x: f.x.filter(p.x, t), y: f.y.filter(p.y, t), z: f.z.filter(p.z, t), visibility: p.visibility };
+    });
+    draw(out, '#fc6', 4, true);
+  } else {
+    filters = newSet();
   }
-
-  const pose = smoothGroup('pose', results.poseLandmarks, t,
-    results.poseLandmarks ? bodyHidden(results.poseLandmarks) : null);
-  const face = smoothGroup('face', results.faceLandmarks, t, null);
-  const lh = smoothGroup('lh', results.leftHandLandmarks, t, null);
-  const rh = smoothGroup('rh', results.rightHandLandmarks, t, null);
-
-  if (face) {
-    drawConnectors(ctx, mirror(face), FACEMESH_TESSELATION, { color: 'rgba(120,200,255,0.18)', lineWidth: 1 });
-    drawConnectors(ctx, mirror(face), FACEMESH_CONTOURS, { color: '#6cf', lineWidth: 2 });
-  }
-  if (pose) {
-    const mp = mirror(pose);
-    drawBones(mp, POSE_CONNECTIONS, '#fc6', 4);
-    drawDots(mp, '#fc6', 3);
-  }
-  if (lh) drawConnectors(ctx, mirror(lh), HAND_CONNECTIONS, { color: '#9f9', lineWidth: 3 });
-  if (rh) drawConnectors(ctx, mirror(rh), HAND_CONNECTIONS, { color: '#9f9', lineWidth: 3 });
 
   frames++;
   const now = performance.now();
   if (now - fpsTimer > 1000) {
     const fps = Math.round(frames * 1000 / (now - fpsTimer));
     frames = 0; fpsTimer = now;
-    const units = bodyUnits(lastPose);
-    let extra = '';
-    if (scan && units) extra = ` Body spans ${(units * 100).toFixed(0)}% of frame; scan says ${scan.heightCm} cm.`;
-    if (!scanning) status.textContent = `Tracking at ~${fps} fps. Blue = face, yellow = body, green = hands.${extra}`;
+    status.textContent = `Body tracking at ~${fps} fps. Yellow = smoothed, red = raw.`;
   }
 });
 
+// Frame loop: feed each frame as soon as the last one finishes.
 let currentStream = null;
-let pumping = false;
-
-function setAspect() {
-  if (video.videoWidth) document.getElementById('stage').style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+async function pump() {
+  if (!currentStream) return;
+  if (video.readyState >= 2) await pose.send({ image: video });
+  requestAnimationFrame(pump);
 }
 
 async function listCameras() {
@@ -284,56 +137,33 @@ async function listCameras() {
   sel.innerHTML = '';
   devs.forEach((d, i) => {
     const o = document.createElement('option');
-    o.value = d.deviceId;
-    o.textContent = d.label || `Camera ${i + 1}`;
+    o.value = d.deviceId; o.textContent = d.label || `Camera ${i + 1}`;
     sel.appendChild(o);
   });
-  return devs;
-}
-
-// Frame loop: send each video frame to the tracker as soon as the last one finishes.
-async function pump() {
-  if (!currentStream) { pumping = false; return; }
-  if (video.readyState >= 2) await holistic.send({ image: video });
-  requestAnimationFrame(pump);
 }
 
 async function openCamera(deviceId) {
   status.textContent = 'Starting camera...';
   if (currentStream) currentStream.getTracks().forEach(t => t.stop());
-  const video_constraints = deviceId
-    ? { deviceId: { exact: deviceId }, width: 640, height: 480 }
-    : { facingMode: 'user', width: 640, height: 480 };
+  const c = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'user' };
   try {
-    currentStream = await navigator.mediaDevices.getUserMedia({ video: video_constraints, audio: false });
+    currentStream = await navigator.mediaDevices.getUserMedia({ video: { ...c, width: 640, height: 480 }, audio: false });
   } catch (err) {
     status.textContent = 'Could not open that camera: ' + err.message;
     return;
   }
   video.srcObject = currentStream;
   await video.play();
-  setAspect();
-  const devs = await listCameras();   // labels only appear once permission is granted
+  if (video.videoWidth) document.getElementById('stage').style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+  await listCameras();
   const active = currentStream.getVideoTracks()[0].getSettings().deviceId;
   if (active) document.getElementById('camera').value = active;
-  status.textContent = `Camera running (${devs.length} found). Stand back so your body, face and hands are in frame.`;
-  if (!pumping) { pumping = true; pump(); }
+  status.textContent = 'Camera running. Stand so your whole body is in frame.';
+  pump();
 }
 
 document.getElementById('start').addEventListener('click', () => openCamera(null));
 document.getElementById('camera').addEventListener('change', e => openCamera(e.target.value));
-
-document.getElementById('scan').addEventListener('click', runScan);
-function showHeight() {
-  const cm = +heightEl.value;
-  const totalIn = Math.round(cm / 2.54);
-  document.getElementById('heightVal').textContent = `${Math.floor(totalIn / 12)}'${totalIn % 12}" (${cm} cm)`;
-}
-heightEl.addEventListener('input', showHeight);
-showHeight();
-heightEl.addEventListener('change', () => {
-  if (scan) { scan.heightCm = +heightEl.value; localStorage.setItem(SCAN_KEY, JSON.stringify(scan)); }
-});
 
 const minCutoffEl = document.getElementById('minCutoff');
 const betaEl = document.getElementById('beta');
