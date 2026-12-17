@@ -31,12 +31,12 @@
     <span id="heightVal">6'1" (185 cm)</span>
   </label>
   <label>Smoothing (min cutoff)
-    <input id="minCutoff" type="range" min="0.1" max="3" step="0.05" value="1.5">
-    <span id="minCutoffVal">1.50</span>
+    <input id="minCutoff" type="range" min="0.1" max="3" step="0.05" value="0.8">
+    <span id="minCutoffVal">0.80</span>
   </label>
   <label>Responsiveness (beta)
-    <input id="beta" type="range" min="0" max="0.3" step="0.002" value="0.08">
-    <span id="betaVal">0.080</span>
+    <input id="beta" type="range" min="0" max="0.3" step="0.002" value="0.05">
+    <span id="betaVal">0.050</span>
   </label>
   <label><input id="raw" type="checkbox"> Show raw body (unsmoothed)</label>
 </header>
@@ -52,7 +52,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic/holistic.js" crossorigin="anonymous"></script>
 <script>
 // One Euro filter: smooths heavily when a point is still, lets fast motion through.
-const params = { minCutoff: 1.5, beta: 0.08, dCutoff: 1.0 };
+const params = { minCutoff: 0.8, beta: 0.05, dCutoff: 1.0 };
 
 class LowPass {
   constructor() { this.y = null; this.s = null; }
