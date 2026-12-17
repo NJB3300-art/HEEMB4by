@@ -25,6 +25,7 @@
 <header>
   <h1>Bodymation tracker prototype</h1>
   <button id="start">Start camera</button>
+  <label>Camera <select id="camera"></select></label>
   <button id="scan">Scan my face</button>
   <label>Height
     <input id="height" type="range" min="140" max="210" step="1" value="185">
@@ -94,13 +95,35 @@ function newFilterSet(n) {
   return Array.from({ length: n }, () => ({ x: new OneEuro(), y: new OneEuro(), z: new OneEuro() }));
 }
 // hidden[i] = true means point i is out of frame or unreliable: skip it and reset its filter.
+// Spike rejection: each point's last 3 raw values; the median drops one-frame jumps
+// with at most one frame (~40 ms) of delay, so fast moves stay quick.
+const histSets = {};
+function medianOf(arr) {
+  const sorted = [...arr].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+}
 function smoothGroup(name, lms, t, hidden) {
-  if (!lms) { filterSets[name] = null; return null; }
-  if (!filterSets[name] || filterSets[name].length !== lms.length) filterSets[name] = newFilterSet(lms.length);
+  if (!lms) { filterSets[name] = null; histSets[name] = null; return null; }
+  if (!filterSets[name] || filterSets[name].length !== lms.length) {
+    filterSets[name] = newFilterSet(lms.length);
+    histSets[name] = lms.map(() => []);
+  }
   return lms.map((p, i) => {
-    if (hidden && hidden[i]) { filterSets[name][i] = { x: new OneEuro(), y: new OneEuro(), z: new OneEuro() }; return null; }
+    const h = histSets[name][i];
+    if (hidden && hidden[i]) {
+      filterSets[name][i] = { x: new OneEuro(), y: new OneEuro(), z: new OneEuro() };
+      h.length = 0;
+      return null;
+    }
+    h.push({ x: p.x, y: p.y, z: p.z });
+    if (h.length > 3) h.shift();
     const f = filterSets[name][i];
-    return { x: f.x.filter(p.x, t), y: f.y.filter(p.y, t), z: f.z.filter(p.z, t), visibility: p.visibility };
+    return {
+      x: f.x.filter(medianOf(h.map(v => v.x)), t),
+      y: f.y.filter(medianOf(h.map(v => v.y)), t),
+      z: f.z.filter(medianOf(h.map(v => v.z)), t),
+      visibility: p.visibility
+    };
   });
 }
 
@@ -248,21 +271,57 @@ holistic.onResults(results => {
   }
 });
 
-document.getElementById('start').addEventListener('click', async () => {
-  status.textContent = 'Starting camera...';
-  const camera = new Camera(video, {
-    onFrame: async () => { await holistic.send({ image: video }); },
-    width: 640, height: 480
+let currentStream = null;
+let pumping = false;
+
+function setAspect() {
+  if (video.videoWidth) document.getElementById('stage').style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+}
+
+async function listCameras() {
+  const sel = document.getElementById('camera');
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  sel.innerHTML = '';
+  devs.forEach((d, i) => {
+    const o = document.createElement('option');
+    o.value = d.deviceId;
+    o.textContent = d.label || `Camera ${i + 1}`;
+    sel.appendChild(o);
   });
-  await camera.start();
-  // Match the stage to the real camera shape so the skeleton lines up with the picture.
-  const setAspect = () => {
-    if (video.videoWidth) document.getElementById('stage').style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
-  };
-  video.addEventListener('loadedmetadata', setAspect);
+  return devs;
+}
+
+// Frame loop: send each video frame to the tracker as soon as the last one finishes.
+async function pump() {
+  if (!currentStream) { pumping = false; return; }
+  if (video.readyState >= 2) await holistic.send({ image: video });
+  requestAnimationFrame(pump);
+}
+
+async function openCamera(deviceId) {
+  status.textContent = 'Starting camera...';
+  if (currentStream) currentStream.getTracks().forEach(t => t.stop());
+  const video_constraints = deviceId
+    ? { deviceId: { exact: deviceId }, width: 640, height: 480 }
+    : { facingMode: 'user', width: 640, height: 480 };
+  try {
+    currentStream = await navigator.mediaDevices.getUserMedia({ video: video_constraints, audio: false });
+  } catch (err) {
+    status.textContent = 'Could not open that camera: ' + err.message;
+    return;
+  }
+  video.srcObject = currentStream;
+  await video.play();
   setAspect();
-  status.textContent = 'Camera running. Stand back so your body, face and hands are in frame.';
-});
+  const devs = await listCameras();   // labels only appear once permission is granted
+  const active = currentStream.getVideoTracks()[0].getSettings().deviceId;
+  if (active) document.getElementById('camera').value = active;
+  status.textContent = `Camera running (${devs.length} found). Stand back so your body, face and hands are in frame.`;
+  if (!pumping) { pumping = true; pump(); }
+}
+
+document.getElementById('start').addEventListener('click', () => openCamera(null));
+document.getElementById('camera').addEventListener('change', e => openCamera(e.target.value));
 
 document.getElementById('scan').addEventListener('click', runScan);
 function showHeight() {
