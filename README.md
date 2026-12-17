@@ -21,6 +21,6 @@ Everything runs in your browser; your project autosaves on your device.
 
 **animationEZ** (draw a puppet that talks, turns and walks) has its own page: https://njb3300-art.github.io/HEEMB4by/animationez/ — or tap the animationEZ button in the top bar.
 
-**Bodymation** (stand in front of your camera and drive a 3D character with your body, face and hands) has its own page: https://njb3300-art.github.io/HEEMB4by/bodymation/
+**Bodymation** (stand in front of your camera and drive a 3D character with your body, face and hands) has its own page: https://njb3300-art.github.io/HEEMB4by/bodymation/ — PC version: https://njb3300-art.github.io/HEEMB4by/bodymation/pc/ (phone camera page: https://njb3300-art.github.io/HEEMB4by/bodymation/cam/)
 
 Made by [@nyheimb](https://instagram.com/nyheimb).
