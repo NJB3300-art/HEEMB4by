@@ -38,7 +38,7 @@
 </head>
 <body>
 <header>
-  <h1>Bodymation PC <small>v1</small></h1>
+  <h1>Bodymation PC <small>v2</small></h1>
   <button id="startLocal" class="primary">Use this webcam</button>
   <label>Camera <select id="camera"><option value="">Default</option></select></label>
   <button id="linkPhone">Connect phone camera</button>
@@ -49,6 +49,8 @@
   </label>
   <label>Smoothing <input id="minCutoff" type="range" min="0.1" max="4" step="0.05" value="1.0"> <span id="minCutoffVal"></span></label>
   <label>Responsiveness <input id="beta" type="range" min="0" max="1" step="0.01" value="0.3"> <span id="betaVal"></span></label>
+  <label><input id="cleanOn" type="checkbox" checked> AI cleanup</label>
+  <label>Lag cancel <input id="lead" type="range" min="0" max="80" step="5" value="30"> <span id="leadVal"></span></label>
   <label><input id="faceOn" type="checkbox" checked> Face</label>
   <label><input id="meshOn" type="checkbox" checked> Full face mesh</label>
   <label><input id="handsOn" type="checkbox" checked> Hands</label>
@@ -115,6 +117,106 @@ function smooth(key, lms, t, hidden) {
   });
 }
 const poseHidden = p => (p.visibility ?? 1) < 0.5 || p.x < -0.02 || p.x > 1.02 || p.y < -0.02 || p.y > 1.02;
+
+// ---------- Motion cleanup (on top of the tracker) ----------
+// Distances use the real picture shape (width/height), so they are true lengths on screen.
+const aspect = () => (video.videoWidth && video.videoHeight) ? video.videoWidth / video.videoHeight : 16 / 9;
+const dist = (a, b) => Math.hypot((a.x - b.x) * aspect(), a.y - b.y);
+const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+const seen = p => p && (p.visibility === undefined || p.visibility > 0.5);
+
+// Body size on screen: torso length (shoulders to hips), or shoulder width scaled up when hips are out of view.
+function bodyRef(pts) {
+  if (!pts) return null;
+  const k = (scan && scan.shoulderToTorso) || 1.4;
+  const sh = seen(pts[11]) && seen(pts[12]) ? dist(pts[11], pts[12]) : null;
+  const torso = sh && seen(pts[23]) && seen(pts[24]) ? dist(mid(pts[11], pts[12]), mid(pts[23], pts[24])) : null;
+  if (torso && sh) return Math.max(torso, sh * k);
+  return torso || (sh ? sh * k : null);
+}
+
+// Bones in order from the body outward, with typical length as a share of torso length.
+const BONES = [
+  [11, 13, 0.62], [13, 15, 0.56], [15, 17, 0.22], [15, 19, 0.24], [15, 21, 0.18],
+  [12, 14, 0.62], [14, 16, 0.56], [16, 18, 0.22], [16, 20, 0.24], [16, 22, 0.18],
+  [23, 25, 0.92], [25, 27, 0.88], [27, 29, 0.18], [27, 31, 0.42],
+  [24, 26, 0.92], [26, 28, 0.88], [28, 30, 0.18], [28, 32, 0.42]
+];
+const MEASURED = new Set(['11-13', '13-15', '12-14', '14-16', '23-25', '25-27', '24-26', '26-28']);
+const BELOW = { 13: [15, 17, 19, 21], 15: [17, 19, 21], 14: [16, 18, 20, 22], 16: [18, 20, 22],
+                25: [27, 29, 31], 27: [29, 31], 26: [28, 30, 32], 28: [30, 32] };
+
+// 1) Glitch gate: a point that jumps faster than a body can move while the tracker is unsure
+//    is held at its last spot for at most 2 frames. Confident fast moves always pass.
+const gate = { prev: null, held: new Array(33).fill(0), t: null };
+function glitchGate(raw, t) {
+  if (!raw) { gate.prev = null; return raw; }
+  const ref = bodyRef(raw), dt = gate.t !== null ? Math.max((t - gate.t) / 1000, 1e-3) : null;
+  const out = raw.map((p, i) => {
+    const q = gate.prev && gate.prev[i];
+    if (q && dt && ref && (p.visibility ?? 1) < 0.7 && gate.held[i] < 2 && dist(p, q) / dt / ref > 18) {
+      gate.held[i]++; return q;
+    }
+    gate.held[i] = 0; return p;
+  });
+  gate.prev = out; gate.t = t;
+  return out;
+}
+
+// 2) Lag cancel: push each smoothed joint a little ahead along its current motion.
+const pred = { prev: null, vel: null, t: null };
+function predict(pts, t, leadMs) {
+  if (!pts) { pred.prev = null; pred.vel = null; return pts; }
+  const dt = pred.t !== null ? Math.max((t - pred.t) / 1000, 1e-3) : null;
+  if (!pred.vel || pred.vel.length !== pts.length) pred.vel = pts.map(() => ({ x: 0, y: 0 }));
+  const out = pts.map((p, i) => {
+    const q = pred.prev && pred.prev[i], v = pred.vel[i];
+    if (!p) { v.x = 0; v.y = 0; return p; }
+    if (q && dt) { v.x = 0.5 * v.x + 0.5 * (p.x - q.x) / dt; v.y = 0.5 * v.y + 0.5 * (p.y - q.y) / dt; }
+    return { x: p.x + v.x * leadMs / 1000, y: p.y + v.y * leadMs / 1000, z: p.z };
+  });
+  pred.prev = pts; pred.t = t;
+  return out;
+}
+
+// 3) Limb lengths: no bone may be longer than your measured length (or a typical one before a scan).
+//    When a joint is pulled back, everything below it moves with it, so hands stay on arms.
+function clampBones(pts) {
+  if (!pts) return pts;
+  const ref = bodyRef(pts);
+  if (!ref) return pts;
+  const out = pts.map(p => p && { ...p });
+  for (const [a, b, typical] of BONES) {
+    const pa = out[a], pb = out[b];
+    if (!pa || !pb) continue;
+    const key = a + '-' + b;
+    const ratio = (scan && scan.boneRatios && MEASURED.has(key) && scan.boneRatios[key]) || typical;
+    const margin = (scan && scan.boneRatios && MEASURED.has(key)) ? 1.12 : 1.25;
+    const L = dist(pa, pb), max = ratio * ref * margin;
+    if (L <= max) continue;
+    const f = max / L, nx = pa.x + (pb.x - pa.x) * f, ny = pa.y + (pb.y - pa.y) * f;
+    const dx = nx - pb.x, dy = ny - pb.y;
+    pb.x = nx; pb.y = ny;
+    for (const c of (BELOW[b] || [])) if (out[c]) { out[c].x += dx; out[c].y += dy; }
+  }
+  return out;
+}
+
+// 4) Wrists: the hand model finds the wrist better than the body model, so use it when it's close.
+function snapWrists(pts, hands) {
+  if (!pts || !hands.length) return pts;
+  const ref = bodyRef(pts) || 0.3;
+  for (const [w, fingers] of [[15, [17, 19, 21]], [16, [18, 20, 22]]]) {
+    if (!pts[w]) continue;
+    let best = null, bd = Infinity;
+    for (const h of hands) { if (!h || !h[0]) continue; const d = dist(h[0], pts[w]); if (d < bd) { bd = d; best = h[0]; } }
+    if (!best || bd > ref * 0.6) continue;
+    const dx = best.x - pts[w].x, dy = best.y - pts[w].y;
+    pts[w] = { ...pts[w], x: best.x, y: best.y };
+    for (const c of fingers) if (pts[c]) pts[c] = { ...pts[c], x: pts[c].x + dx, y: pts[c].y + dy };
+  }
+  return pts;
+}
 
 // ---------- Models (GPU first, CPU if the GPU path fails) ----------
 let vision, pose, face, hands, delegateUsed = 'GPU';
@@ -274,18 +376,20 @@ function loop() {
   latest.faceRaw = fr && fr.faceLandmarks[0] || null;
   latest.blend = fr && fr.faceBlendshapes[0] ? fr.faceBlendshapes[0].categories : null;
 
-  const body = smooth('pose', latest.poseRaw, t, poseHidden);
+  const cleanOn = $('cleanOn').checked;
+  let body = smooth('pose', cleanOn ? glitchGate(latest.poseRaw, t) : latest.poseRaw, t, poseHidden);
   const faceSm = smooth('face', latest.faceRaw, t, null);
   const handSm = [];
   if (hr) {
-    const seen = new Set();
+    const seenSides = new Set();
     hr.landmarks.forEach((lm, i) => {
       const side = hr.handednesses[i]?.[0]?.categoryName || ('h' + i);
-      seen.add(side);
+      seenSides.add(side);
       handSm.push(smooth('hand-' + side, lm, t, null));
     });
-    for (const s of ['Left', 'Right']) if (!seen.has(s)) delete banks['hand-' + s];
+    for (const s of ['Left', 'Right']) if (!seenSides.has(s)) delete banks['hand-' + s];
   }
+  if (cleanOn) body = snapWrists(clampBones(predict(body, t, +$('lead').value)), handSm);
 
   const lw = Math.max(1.5, canvas.width / 400);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -324,12 +428,13 @@ $('scan').onclick = () => {
   const tick = setInterval(() => {
     if (--n > 0) { cd.textContent = n; return; }
     clearInterval(tick); cd.textContent = '●';
-    const faces = [], blends = [], heights = [];
+    const faces = [], blends = [], heights = [], poses = [];
     let ticks = 0;
     const grab = setInterval(() => {
       ticks++;
       if (latest.faceRaw) faces.push(latest.faceRaw.map(p => ({ x: p.x, y: p.y, z: p.z })));
       if (latest.blend) blends.push(latest.blend);
+      if (latest.poseRaw) poses.push(latest.poseRaw.map(p => ({ x: p.x, y: p.y, visibility: p.visibility })));
       const w = latest.world, r = latest.poseRaw;
       if (w && r && (r[29].visibility ?? 0) > 0.5 && (r[30].visibility ?? 0) > 0.5 && (r[0].visibility ?? 0) > 0.5) {
         // Nose to heels in metres, plus the head above the nose (about 7% of height).
@@ -352,11 +457,29 @@ $('scan').onclick = () => {
           measured = heights[Math.floor(heights.length / 2)];
           scale = heightCm / measured;
         }
-        scan = { heightCm, neutralFace, blendBase, measuredCm: measured, scale, savedAt: new Date().toISOString() };
+        // Limb lengths as a share of torso length, from the frames where both ends were clearly seen.
+        const median = a => { a.sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
+        const boneRatios = {}; const stt = [];
+        for (const [a, b] of BONES) {
+          if (!MEASURED.has(a + '-' + b)) continue;
+          const r = [];
+          for (const p of poses) {
+            const ref = bodyRef(p);
+            if (ref && (p[a].visibility ?? 0) > 0.6 && (p[b].visibility ?? 0) > 0.6) r.push(dist(p[a], p[b]) / ref);
+          }
+          if (r.length >= 5) boneRatios[a + '-' + b] = median(r);
+        }
+        for (const p of poses) {
+          if ([11, 12, 23, 24].every(i => (p[i].visibility ?? 0) > 0.6)) stt.push(dist(mid(p[11], p[12]), mid(p[23], p[24])) / dist(p[11], p[12]));
+        }
+        scan = { heightCm, neutralFace, blendBase, measuredCm: measured, scale, boneRatios,
+                 shoulderToTorso: stt.length >= 5 ? median(stt) : null, savedAt: new Date().toISOString() };
         saveScan();
         status(measured
           ? `Scan saved. Tracker measured about ${measured.toFixed(0)} cm; scaled to your ${heightCm} cm.`
           : `Face scan saved. Height scale needs your whole body (head to feet) in view; scan again from further back to set it.`);
+        const nb = Object.keys(boneRatios).length;
+        $('status').textContent += nb ? ` Measured ${nb} of 8 limb lengths.` : ' No limb lengths measured (arms and legs not in view).';
       }
     }, 66);
   }, 1000);
@@ -377,6 +500,8 @@ const sliders = () => {
   $('betaVal').textContent = params.beta.toFixed(2);
 };
 $('minCutoff').oninput = sliders; $('beta').oninput = sliders; sliders();
+const showLead = () => { $('leadVal').textContent = $('lead').value + ' ms'; };
+$('lead').oninput = showLead; showLead();
 $('mirrorOn').onchange = e => $('stage').classList.toggle('mirror', e.target.checked);
 $('model').onchange = async e => {
   status('Switching body model...');
