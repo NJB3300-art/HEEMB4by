@@ -35,8 +35,8 @@
     <span id="minCutoffVal">0.80</span>
   </label>
   <label>Responsiveness (beta)
-    <input id="beta" type="range" min="0" max="0.3" step="0.002" value="0.05">
-    <span id="betaVal">0.050</span>
+    <input id="beta" type="range" min="0" max="0.3" step="0.002" value="0.15">
+    <span id="betaVal">0.150</span>
   </label>
   <label><input id="raw" type="checkbox"> Show raw body (unsmoothed)</label>
 </header>
@@ -52,7 +52,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic/holistic.js" crossorigin="anonymous"></script>
 <script>
 // One Euro filter: smooths heavily when a point is still, lets fast motion through.
-const params = { minCutoff: 0.8, beta: 0.05, dCutoff: 1.0 };
+const params = { minCutoff: 0.8, beta: 0.15, dCutoff: 1.0 };
 
 class LowPass {
   constructor() { this.y = null; this.s = null; }
