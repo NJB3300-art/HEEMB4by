@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bodymation Tracker Prototype</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #eee; }
+  header { padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+  h1 { font-size: 18px; margin: 0; }
+  label { font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  input[type=range] { width: 140px; }
+  #stage { position: relative; width: 100%; max-width: 960px; margin: 0 auto; aspect-ratio: 4 / 3; }
+  #stage video, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #stage video { transform: scaleX(-1); object-fit: cover; opacity: 0.45; }
+  #status { font-size: 13px; padding: 8px 16px; color: #9ad; }
+  button { padding: 6px 12px; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Bodymation tracker prototype</h1>
+  <button id="start">Start camera</button>
+  <label>Smoothing (min cutoff)
+    <input id="minCutoff" type="range" min="0.1" max="3" step="0.05" value="1.0">
+    <span id="minCutoffVal">1.00</span>
+  </label>
+  <label>Responsiveness (beta)
+    <input id="beta" type="range" min="0" max="0.2" step="0.002" value="0.02">
+    <span id="betaVal">0.020</span>
+  </label>
+  <label><input id="raw" type="checkbox"> Show raw (unsmoothed)</label>
+</header>
+<div id="status">Press Start camera, then allow webcam access.</div>
+<div id="stage">
+  <video id="video" playsinline muted></video>
+  <canvas id="canvas"></canvas>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+<script>
+// One Euro filter: smooths heavily when a joint is still, lets fast motion through.
+class LowPass {
+  constructor() { this.y = null; this.s = null; }
+  filter(v, alpha) {
+    this.s = this.y === null ? v : alpha * v + (1 - alpha) * this.s;
+    this.y = v;
+    return this.s;
+  }
+}
+class OneEuro {
+  constructor(minCutoff, beta, dCutoff = 1.0) {
+    this.minCutoff = minCutoff; this.beta = beta; this.dCutoff = dCutoff;
+    this.x = new LowPass(); this.dx = new LowPass(); this.lastT = null;
+  }
+  alpha(cutoff, dt) { const tau = 1 / (2 * Math.PI * cutoff); return 1 / (1 + tau / dt); }
+  filter(value, t) {
+    if (this.lastT === null) { this.lastT = t; this.x.filter(value, 1); this.dx.filter(0, 1); return value; }
+    const dt = Math.max((t - this.lastT) / 1000, 1e-3);
+    this.lastT = t;
+    const dValue = (value - (this.x.y ?? value)) / dt;
+    const edx = this.dx.filter(dValue, this.alpha(this.dCutoff, dt));
+    const cutoff = this.minCutoff + this.beta * Math.abs(edx);
+    return this.x.filter(value, this.alpha(cutoff, dt));
+  }
+}
+
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const status = document.getElementById('status');
+const minCutoffEl = document.getElementById('minCutoff');
+const betaEl = document.getElementById('beta');
+const rawEl = document.getElementById('raw');
+
+const NUM_LANDMARKS = 33;
+let filters = null;   // one {x,y,z} One Euro filter set per landmark
+let lastLandmarks = null;
+let frames = 0, fpsTimer = performance.now(), fps = 0;
+
+function ensureFilters() {
+  const mc = +minCutoffEl.value, b = +betaEl.value;
+  if (!filters) {
+    filters = Array.from({ length: NUM_LANDMARKS }, () => ({
+      x: new OneEuro(mc, b), y: new OneEuro(mc, b), z: new OneEuro(mc, b)
+    }));
+  }
+  for (const f of filters) for (const k of ['x', 'y', 'z']) { f[k].minCutoff = mc; f[k].beta = b; }
+}
+
+// Landmark confidence drops, so hold the last good value instead of snapping to noise.
+function smooth(landmarks, t) {
+  ensureFilters();
+  return landmarks.map((p, i) => {
+    if (!p || (p.visibility ?? 1) < 0.5) {
+      return lastLandmarks ? lastLandmarks[i] : p;
+    }
+    const f = filters[i];
+    return { x: f.x.filter(p.x, t), y: f.y.filter(p.y, t), z: f.z.filter(p.z, t), visibility: p.visibility };
+  });
+}
+
+// Skeleton connections (MediaPipe pose indices).
+const BONES = [
+  [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
+  [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28],
+  [27, 31], [28, 32], [0, 11], [0, 12]
+];
+
+function drawSkeleton(lms, color) {
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  for (const [a, b] of BONES) {
+    const p = lms[a], q = lms[b];
+    if (!p || !q || (p.visibility ?? 1) < 0.5 || (q.visibility ?? 1) < 0.5) continue;
+    ctx.beginPath();
+    ctx.moveTo((1 - p.x) * canvas.width, p.y * canvas.height);
+    ctx.lineTo((1 - q.x) * canvas.width, q.y * canvas.height);
+    ctx.stroke();
+  }
+  for (const p of lms) {
+    if (!p || (p.visibility ?? 1) < 0.5) continue;
+    ctx.beginPath();
+    ctx.arc((1 - p.x) * canvas.width, p.y * canvas.height, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+const pose = new Pose({
+  locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${f}`
+});
+pose.setOptions({
+  modelComplexity: 1,          // 0 = fastest (phones), 2 = most accurate
+  smoothLandmarks: false,      // we do our own smoothing so you can tune it
+  minDetectionConfidence: 0.5,
+  minTrackingConfidence: 0.5
+});
+
+pose.onResults(results => {
+  if (canvas.width !== video.videoWidth) {
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  }
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const raw = results.poseLandmarks;
+  if (raw) {
+    const t = performance.now();
+    const smoothed = smooth(raw, t);
+    if (rawEl.checked) drawSkeleton(raw, 'rgba(255,90,90,0.8)');
+    drawSkeleton(smoothed, '#6cf');
+    lastLandmarks = smoothed;
+  }
+  frames++;
+  const now = performance.now();
+  if (now - fpsTimer > 1000) {
+    fps = Math.round(frames * 1000 / (now - fpsTimer));
+    frames = 0; fpsTimer = now;
+    status.textContent = `Tracking at ~${fps} fps. Blue = smoothed, red = raw.`;
+  }
+});
+
+document.getElementById('start').addEventListener('click', async () => {
+  status.textContent = 'Starting camera...';
+  const camera = new Camera(video, {
+    onFrame: async () => { await pose.send({ image: video }); },
+    width: 640, height: 480
+  });
+  await camera.start();
+  status.textContent = 'Camera running. Stand back so your whole body is in frame.';
+});
+
+minCutoffEl.addEventListener('input', () => {
+  document.getElementById('minCutoffVal').textContent = (+minCutoffEl.value).toFixed(2);
+});
+betaEl.addEventListener('input', () => {
+  document.getElementById('betaVal').textContent = (+betaEl.value).toFixed(3);
+});
+</script>
+</body>
+</html>
