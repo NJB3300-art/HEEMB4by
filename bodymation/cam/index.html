@@ -36,7 +36,17 @@ let peer = null, ready = false, stream = null, call = null, wake = null;
 
 peer = new Peer();
 peer.on('open', () => { ready = true; status('Ready. Enter the code from your PC and press Connect.'); });
-peer.on('error', e => status('Link error: ' + e.type + '. Check the code and try again.'));
+peer.on('error', e => {
+  if (e.type === 'peer-unavailable') status('No PC is waiting with that code. Check the code, and keep "Connect phone camera" open on the PC.');
+  else if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error') status('Could not reach the link server. Check your internet and reload this page.');
+  else status('Link error: ' + e.type + '. Reload this page and try again.');
+});
+peer.on('disconnected', () => { status('Lost the link server. Reconnecting...'); try { peer.reconnect(); } catch (e) {} });
+// iPhones stop the camera when you leave Safari (including to record a video).
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !stream) return;
+  if (stream.getVideoTracks().every(t => t.readyState === 'ended')) status('The camera stopped while you were away from this page. Press Connect again.');
+});
 
 if (location.hash.length > 1) $('code').value = location.hash.slice(1).toUpperCase();
 
@@ -55,12 +65,18 @@ $('go').onclick = async () => {
   if (call) call.close();
   call = peer.call('bodymation-' + code, stream);
   status('Connecting to your PC...');
-  call.on('stream', () => {});
-  call.peerConnection && call.peerConnection.addEventListener('connectionstatechange', () => {
-    const s = call.peerConnection.connectionState;
-    if (s === 'connected') status('Connected. Keep this page open; tracking runs on your PC.');
-    if (s === 'failed' || s === 'disconnected') status('Connection lost. Press Connect to try again.');
+  if (!call) { status('Could not start the call. Reload this page and try again.'); return; }
+  call.on('error', e => status('Call error: ' + (e.type || e.message)));
+  const pc = call.peerConnection;
+  let done = false;
+  if (pc) pc.addEventListener('iceconnectionstatechange', () => {
+    const st = pc.iceConnectionState;
+    if (st === 'checking') status('Found your PC. Sending video...');
+    if (st === 'connected' || st === 'completed') { done = true; status('Connected. Keep this page open and the screen on; tracking runs on your PC.'); }
+    if (st === 'failed') status('Your PC was found, but the video could not get through this network. Put both on the same Wi-Fi and turn off any VPN.');
+    if (st === 'disconnected') status('Connection dropped. Press Connect to try again.');
   });
+  setTimeout(() => { if (!done) status('Still not connected after 20 seconds. Check the code, keep both on the same Wi-Fi, and keep the PC page open.'); }, 20000);
   try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
 };
 </script>

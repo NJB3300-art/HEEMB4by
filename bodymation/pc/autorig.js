@@ -53,13 +53,42 @@ export function autoRig(source, { turnAround = false, autoFace = true } = {}) {
   size = box.getSize(new THREE.Vector3());
   const H = size.y;
 
-  // All vertex positions, for measuring the body.
+  // Split each mesh into its connected pieces (a skirt, a sleeve, a body...). A piece that hangs
+  // between the legs (skirt, dress, coat tail) follows the hips below the waist, never an arm or leg.
+  // Pants have a gap between the legs, so they still follow the legs.
+  function pieces(geo) {
+    const pos = geo.attributes.position, n = pos.count, parent = new Int32Array(n);
+    for (let i = 0; i < n; i++) parent[i] = i;
+    const find = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+    const join = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[a] = b; };
+    // Vertices at the same spot (split for UV seams) belong together.
+    const q = 1e-4 * H, seen = new Map();
+    for (let i = 0; i < n; i++) {
+      const key = Math.round(pos.getX(i) / q) + ',' + Math.round(pos.getY(i) / q) + ',' + Math.round(pos.getZ(i) / q);
+      const j = seen.get(key); if (j === undefined) seen.set(key, i); else join(i, j);
+    }
+    const ix = geo.index;
+    if (ix) for (let t = 0; t + 2 < ix.count; t += 3) { join(ix.getX(t), ix.getX(t + 1)); join(ix.getX(t), ix.getX(t + 2)); }
+    else for (let t = 0; t + 2 < n; t += 3) { join(t, t + 1); join(t, t + 2); }
+    const lowMid = new Set(), upperOuter = new Set();
+    for (let i = 0; i < n; i++) {
+      const x = pos.getX(i), y = pos.getY(i), r = find(i);
+      if (Math.abs(x) < 0.03 * H && y < 0.44 * H && y > 0.12 * H) lowMid.add(r);
+      if (Math.abs(x) > 0.1 * H && y > 0.69 * H) upperOuter.add(r);
+    }
+    // 'skirt': hangs between the legs, no sleeves. 'coat': hangs between the legs and has sleeves.
+    return i => { const r = find(i); return lowMid.has(r) ? (upperOuter.has(r) ? 'coat' : 'skirt') : null; };
+  }
+  for (const p of parts) p.kindOf = pieces(p.geometry);
+
+  // All vertex positions, for measuring the body (each remembers if it's on a skirt or coat).
   const pts = [];
   for (const p of parts) {
     const a = p.geometry.attributes.position;
     const step = Math.max(1, Math.floor(a.count / 40000));   // sample big meshes
-    for (let i = 0; i < a.count; i += step) pts.push(V(a.getX(i), a.getY(i), a.getZ(i)));
+    for (let i = 0; i < a.count; i += step) { const q = V(a.getX(i), a.getY(i), a.getZ(i)); q.kind = p.kindOf(i); pts.push(q); }
   }
+
 
   // 3) Find the joints from the shape.
   const midZ = (filter) => { let s = 0, n = 0; for (const p of pts) if (filter(p)) { s += p.z; n++; } return n ? s / n : 0; };
@@ -105,6 +134,7 @@ export function autoRig(source, { turnAround = false, autoFace = true } = {}) {
     let tip = null, best = -1;
     for (const p of pts) {
       if (p.x * sx < 0.14 * H || p.y < 0.38 * H) continue;
+      if (p.kind === 'skirt' || (p.kind === 'coat' && p.y < 0.52 * H)) continue;   // a hand is never on a skirt or coat tail
       const d = p.distanceTo(shoulder);
       if (d > best) { best = d; tip = p; }
     }
@@ -152,24 +182,63 @@ export function autoRig(source, { turnAround = false, autoFace = true } = {}) {
   }
 
   // 5) Skin: each vertex follows its nearest bones, blended by distance.
-  const segs = ORDER.map((n, i) => ({ i, n, a: J[n], b: TIP[n] }));
+  //    Limb bones only take vertices that are really part of that limb (close to it, along its length).
+  //    Clothing that hangs near a hand (skirts, coat tails) or flares out past a leg stays with the body.
+  const segs = ORDER.map((n, i) => ({ i, n, a: J[n], b: TIP[n], limb: /Arm|Hand|Leg|Foot/.test(n) }));
   const closest = new THREE.Vector3(), line = new THREE.Line3();
   const shoulderX = Math.abs(J.leftUpperArm.x);
+  // Measure each limb's thickness from the mesh itself (so puffy sleeves still count as arm).
+  const DEFAULT_R = n => (/UpperArm/.test(n) ? 0.065 : /LowerArm/.test(n) ? 0.055 : /Hand/.test(n) ? 0.06
+    : /UpperLeg/.test(n) ? 0.1 : /LowerLeg/.test(n) ? 0.075 : 0.07) * H;
+  const along = (s, v) => { const ab = s.b.clone().sub(s.a); return v.clone().sub(s.a).dot(ab) / Math.max(1e-9, ab.lengthSq()); };
+  for (const sg of segs) {
+    if (!sg.limb) continue;
+    const ds = [];
+    line.set(sg.a, sg.b);
+    for (const v of pts) {
+      if ((LEFT(sg.n) && v.x < 0) || (RIGHT(sg.n) && v.x > 0)) continue;
+      if (/Arm|Hand/.test(sg.n) && v.kind) continue;
+      const t = along(sg, v); if (t < 0.3 || t > 0.7) continue;
+      line.closestPointToPoint(v, true, closest); const d = closest.distanceTo(v);
+      if (d < 0.13 * H) ds.push(d);
+    }
+    ds.sort((x, y) => x - y);
+    const pr = ds.length > 20 ? ds[Math.floor(ds.length * 0.2)] : DEFAULT_R(sg.n) / 1.3;
+    sg.r = Math.min((/Leg/.test(sg.n) ? 0.11 : 0.07) * H, Math.max(0.03 * H, pr * 1.3));
+  }
+  const BODY_ONLY = new Set(['hips', 'spine', 'chest', 'neck', 'head']);
   for (const p of parts) {
     const pos = p.geometry.attributes.position;
     const idx = new Uint16Array(pos.count * 4), wts = new Float32Array(pos.count * 4);
     const v = new THREE.Vector3();
     for (let k = 0; k < pos.count; k++) {
       v.set(pos.getX(k), pos.getY(k), pos.getZ(k));
+      const kind = p.kindOf(k);
+      // Skirts never follow arms or legs. Coats: sleeves (above the waist) follow arms, tails follow the hips.
+      const hanging = kind === 'skirt' || (kind === 'coat' && v.y < J.hips.y);
+      const coatTop = kind === 'coat' && !hanging;
       const cand = [];
-      for (const s of segs) {
-        // Keep sides apart so the left leg never pulls on the right leg, and arms stay off the torso.
-        if (LEFT(s.n) && v.x < -0.02 * H) continue;
-        if (RIGHT(s.n) && v.x > 0.02 * H) continue;
-        if ((s.n.includes('Arm') || s.n.includes('Hand')) && Math.abs(v.x) < shoulderX * 0.85 && v.y < J.chest.y) continue;
-        line.set(s.a, s.b); line.closestPointToPoint(v, true, closest);
-        cand.push([s.i, closest.distanceToSquared(v)]);
+      for (const sg of segs) {
+        // Keep sides apart so the left leg never pulls on the right leg.
+        if (LEFT(sg.n) && v.x < -0.02 * H) continue;
+        if (RIGHT(sg.n) && v.x > 0.02 * H) continue;
+        line.set(sg.a, sg.b); line.closestPointToPoint(v, true, closest);
+        const d = closest.distanceTo(v);
+        if (hanging && !BODY_ONLY.has(sg.n)) {
+          continue;
+        }
+        if (coatTop && /Leg|Foot/.test(sg.n)) continue;
+        if (sg.limb) {
+          const t = along(sg, v);
+          const isArm = /Arm|Hand/.test(sg.n);
+          // Only the limb itself: within its thickness, and not past its ends (so a skirt below a hand is not "hand").
+          if (d > sg.r) continue;
+          if (t < (isArm ? -0.1 : -0.2) || t > (isArm ? 1.08 : 1.2)) continue;
+          if (isArm && Math.abs(v.x) < shoulderX * 0.85 && v.y < J.chest.y) continue;
+        }
+        cand.push([sg.i, d * d]);
       }
+      if (!cand.length) cand.push([0, 1]);   // nothing fits: stay with the hips
       cand.sort((x, y) => x[1] - y[1]);
       const top = cand.slice(0, 2);
       let sum = 0; const w = top.map(([, d]) => { const x = 1 / (d + 1e-6 * H * H); sum += x; return x; });
@@ -184,5 +253,5 @@ export function autoRig(source, { turnAround = false, autoFace = true } = {}) {
     root.add(mesh);
     mesh.bind(skeleton, new THREE.Matrix4());
   }
-  return { root, bones, fix, height: H, turned: turnAround };
+  return { root, bones, fix, height: H, turned: turnAround, radii: Object.fromEntries(segs.filter(x => x.limb).map(x => [x.n, x.r / H])) };
 }

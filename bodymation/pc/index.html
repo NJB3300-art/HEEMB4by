@@ -38,7 +38,7 @@
 </head>
 <body>
 <header>
-  <h1>Bodymation PC <small>v4</small></h1>
+  <h1>Bodymation PC <small>v5</small></h1>
   <button id="startLocal" class="primary">Use this webcam</button>
   <label>Camera <select id="camera"><option value="">Default</option></select></label>
   <button id="linkPhone">Connect phone camera</button>
@@ -311,13 +311,18 @@ $('linkPhone').onclick = () => {
     box.innerHTML = `On your phone (same Wi-Fi is best), open <b>${url}</b><br>and enter this code: <b class="code">${code}</b>`;
   });
   peer.on('call', call => {
+    box.innerHTML = `Phone found (code <b>${code}</b>). Receiving video...`;
     call.answer();
+    let got = false;
+    setTimeout(() => { if (!got) box.innerHTML = `Your phone reached the PC, but its video could not get through this network. Put both on the same Wi-Fi, turn off any VPN, and try again (code <b>${code}</b>).`; }, 20000);
+    call.on('error', e => { box.textContent = 'Phone link error: ' + (e.type || e.message); });
     call.on('stream', s => {
+      got = true;
       useStream(s, 'phone');
       box.innerHTML = `Phone connected (code <b>${code}</b>).`;
       $('mirrorOn').checked = false; $('stage').classList.remove('mirror');
     });
-    call.on('close', () => status('Phone disconnected.'));
+    call.on('close', () => { box.innerHTML = `Phone disconnected. On the phone, press Connect again (code <b>${code}</b>).`; });
   });
   peer.on('error', e => {
     if (e.type === 'unavailable-id') { $('linkPhone').onclick(); return; }
