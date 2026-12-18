@@ -25,7 +25,7 @@
   #stage { position: relative; width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; }
   #stage video, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   #stage video { opacity: .5; }
-  #stage.mirror video, #stage.mirror canvas { transform: scaleX(-1); }
+  #stage.mirror #video, #stage.mirror #canvas { transform: scaleX(-1); }
   #countdown { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; font-size: 110px; font-weight: 700; text-shadow: 0 2px 14px #000; pointer-events: none; }
   aside { font-size: 13px; }
   aside h2 { font-size: 13px; margin: 4px 0 8px; color: #aaa; font-weight: 600; }
@@ -38,7 +38,7 @@
 </head>
 <body>
 <header>
-  <h1>Bodymation PC <small>v2</small></h1>
+  <h1>Bodymation PC <small>v3</small></h1>
   <button id="startLocal" class="primary">Use this webcam</button>
   <label>Camera <select id="camera"><option value="">Default</option></select></label>
   <button id="linkPhone">Connect phone camera</button>
@@ -51,6 +51,10 @@
   <label>Responsiveness <input id="beta" type="range" min="0" max="1" step="0.01" value="0.3"> <span id="betaVal"></span></label>
   <label><input id="cleanOn" type="checkbox" checked> AI cleanup</label>
   <label>Lag cancel <input id="lead" type="range" min="0" max="80" step="5" value="30"> <span id="leadVal"></span></label>
+  <label><input id="modelOn" type="checkbox" checked> 3D model</label>
+  <label class="file">Load model (.vrm / .glb) <input id="modelFile" type="file" accept=".vrm,.glb,.gltf"></label>
+  <button id="mannequin">Use mannequin</button>
+  <label><input id="linesOn" type="checkbox"> Show tracking lines</label>
   <label><input id="faceOn" type="checkbox" checked> Face</label>
   <label><input id="meshOn" type="checkbox" checked> Full face mesh</label>
   <label><input id="handsOn" type="checkbox" checked> Hands</label>
@@ -71,8 +75,15 @@
   </aside>
 </main>
 
+<script type="importmap">{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.6.1/lib/three-vrm.module.min.js",
+  "kalidokit": "https://cdn.jsdelivr.net/npm/kalidokit@1.1.5/dist/kalidokit.es.js"
+} }</script>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script type="module">
+import { initAvatar, updateAvatar, loadModelFile, useMannequin } from './avatar.js';
 import { FilesetResolver, PoseLandmarker, FaceLandmarker, HandLandmarker }
   from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 
@@ -341,6 +352,14 @@ function dots(pts, color, r, from = 0) {
 const SHOW = [['eyeBlinkLeft', 'Blink L'], ['eyeBlinkRight', 'Blink R'], ['jawOpen', 'Mouth open'],
   ['mouthSmileLeft', 'Smile L'], ['mouthSmileRight', 'Smile R'], ['browInnerUp', 'Brows up'], ['mouthPucker', 'Pucker']];
 $('bars').innerHTML = SHOW.map(([k, n]) => `<div class="bar"><span>${n}<em id="v-${k}">0</em></span><div><i id="b-${k}"></i></div></div>`).join('');
+function faceValues(cats) {
+  const out = {};
+  for (const c of cats) {
+    const base = scan && scan.blendBase ? (scan.blendBase[c.categoryName] ?? 0) : 0;
+    out[c.categoryName] = Math.max(0, Math.min(1, (c.score - base) / Math.max(1e-3, 1 - base)));
+  }
+  return out;
+}
 function showFace(cats) {
   const by = {};
   for (const c of cats) by[c.categoryName] = c.score;
@@ -377,7 +396,8 @@ function loop() {
   latest.blend = fr && fr.faceBlendshapes[0] ? fr.faceBlendshapes[0].categories : null;
 
   const cleanOn = $('cleanOn').checked;
-  let body = smooth('pose', cleanOn ? glitchGate(latest.poseRaw, t) : latest.poseRaw, t, poseHidden);
+  const gatedRaw = cleanOn ? glitchGate(latest.poseRaw, t) : latest.poseRaw;
+  let body = smooth('pose', gatedRaw, t, poseHidden);
   const faceSm = smooth('face', latest.faceRaw, t, null);
   const handSm = [];
   if (hr) {
@@ -393,7 +413,21 @@ function loop() {
 
   const lw = Math.max(1.5, canvas.width / 400);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  if (faceSm) {
+  const modelOn = $('modelOn').checked, linesOn = $('linesOn').checked || !modelOn;
+  // Your hands, matched to your left/right wrist (landmark 15 is your left wrist).
+  const handsForModel = [];
+  if (hr && latest.poseRaw) {
+    for (const lm of hr.landmarks) {
+      const dl = dist(lm[0], latest.poseRaw[15]), dr = dist(lm[0], latest.poseRaw[16]);
+      handsForModel.push({ lm, side: dl < dr ? 'left' : 'right' });
+    }
+  }
+  updateAvatar({
+    pose2d: gatedRaw, world: latest.world, face: latest.faceRaw,
+    blend: latest.blend ? faceValues(latest.blend) : null, hands: handsForModel,
+    mirror: $('mirrorOn').checked, show: modelOn, videoW: video.videoWidth, videoH: video.videoHeight
+  });
+  if (linesOn && faceSm) {
     if ($('meshOn').checked) lines(faceSm, C.tess, 'rgba(120,200,255,0.28)', 1);
     lines(faceSm, C.oval, '#6cf', lw);
     lines(faceSm, C.brows, '#e6e6ff', lw);
@@ -401,9 +435,11 @@ function loop() {
     lines(faceSm, C.irises, '#fff', lw);
     lines(faceSm, C.lips, '#f9a', lw);
   }
-  lines(body, C.body, '#fc6', lw * 2.2);
-  dots(body, '#fc6', lw * 1.8, 11);
-  for (const h of handSm) { lines(h, C.hand, '#9f9', lw * 1.4); dots(h, '#9f9', lw); }
+  if (linesOn) {
+    lines(body, C.body, '#fc6', lw * 2.2);
+    dots(body, '#fc6', lw * 1.8, 11);
+    for (const h of handSm) { lines(h, C.hand, '#9f9', lw * 1.4); dots(h, '#9f9', lw); }
+  }
   if (latest.blend) showFace(latest.blend);
 
   frames++;
@@ -508,6 +544,15 @@ $('model').onchange = async e => {
   try { await loadPose(e.target.value); delete banks.pose; status('Body model switched.'); }
   catch (err) { status('Could not load that model: ' + err.message); }
 };
+
+initAvatar($('stage'));
+$('modelFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  status('Loading ' + f.name + '...');
+  try { status(await loadModelFile(f)); $('modelOn').checked = true; }
+  catch (err) { status('Could not load that model: ' + err.message); }
+};
+$('mannequin').onclick = () => { useMannequin(); $('modelOn').checked = true; status('Using the built-in mannequin.'); };
 
 init().then(() => requestAnimationFrame(loop)).catch(e => status('Could not load tracking: ' + e.message));
 </script>

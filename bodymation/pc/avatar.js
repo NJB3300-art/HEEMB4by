@@ -1,0 +1,347 @@
+// Bodymation avatar: puts a 3D character over the tracked person and drives it.
+// Works with VRM models (best), a built-in mannequin, and GLB files with a Mixamo-style skeleton (experimental).
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import * as Kalidokit from 'kalidokit';
+
+// ---------------------------------------------------------------- scene
+let renderer, scene, camera, holder, canvas;
+let model = null;        // { kind, root, bone(name), setExpr(name, v), vrm?, torso, shoulderAboveHips }
+let frameAspect = 16 / 9;
+
+export function initAvatar(stage) {
+  canvas = document.createElement('canvas');
+  canvas.id = 'avatar';
+  canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+  stage.appendChild(canvas);
+  renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  scene = new THREE.Scene();
+  // Orthographic camera: the frame is 1 unit tall, so screen positions map straight onto the scene.
+  camera = new THREE.OrthographicCamera(-0.5, 0.5, 0.5, -0.5, 0.01, 100);
+  camera.position.set(0, 0, 10);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x444466, 1.6));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  sun.position.set(1, 2, 3);
+  scene.add(sun);
+  holder = new THREE.Group();
+  holder.visible = false;
+  scene.add(holder);
+  useModel(buildMannequin());
+  resize();
+  new ResizeObserver(resize).observe(stage);
+}
+
+function resize() {
+  const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
+  renderer.setSize(w, h, false);
+  // The video is drawn "contain" in the stage; match its shape so the model lines up with you.
+  const stageAspect = w / h;
+  let halfW, halfH;
+  if (stageAspect > frameAspect) { halfH = 0.5; halfW = 0.5 * stageAspect; }
+  else { halfW = 0.5 * frameAspect; halfH = halfW / stageAspect; }
+  camera.left = -halfW; camera.right = halfW; camera.top = halfH; camera.bottom = -halfH;
+  camera.updateProjectionMatrix();
+}
+export function setFrameAspect(a) { if (a && Math.abs(a - frameAspect) > 1e-3) { frameAspect = a; resize(); } }
+
+function useModel(m) {
+  if (model) { holder.remove(model.root); if (model.vrm) VRMUtils.deepDispose(model.root); }
+  model = m;
+  holder.add(m.root);
+  holder.position.set(0, 0, 0); holder.scale.setScalar(1); holder.quaternion.identity();
+  holder.updateMatrixWorld(true);
+  // Measure the model's torso so it can be scaled to your body on screen.
+  const p = n => { const b = m.bone(n); return b ? b.getWorldPosition(new THREE.Vector3()) : null; };
+  const hips = p('hips'), lS = p('leftUpperArm'), rS = p('rightUpperArm');
+  const sh = lS && rS ? lS.clone().add(rS).multiplyScalar(0.5) : (p('neck') || hips.clone().add(new THREE.Vector3(0, 0.45, 0)));
+  m.hipsRest = hips.clone();
+  m.torso = Math.max(0.05, sh.distanceTo(hips));
+  m.shoulderAboveHips = sh.clone().sub(hips);
+  m.rest = {};
+  for (const n of ALL_BONES) { const b = m.bone(n); if (b) m.rest[n] = b.quaternion.clone(); }
+  placed = false;
+}
+
+// ---------------------------------------------------------------- built-in mannequin
+// Built in the VRM 1.0 layout: facing +Z (towards you), its left arm along +X, T-pose.
+function buildMannequin() {
+  const root = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: 0x8fb4ff, roughness: 0.55, metalness: 0.05 });
+  const joint = new THREE.MeshStandardMaterial({ color: 0xffcc66, roughness: 0.5 });
+  const bones = {};
+  const mk = (name, parent, pos) => {
+    const o = new THREE.Object3D(); o.name = name; o.position.copy(pos);
+    (parent ? bones[parent] : root).add(o); bones[name] = o;
+    const s = new THREE.Mesh(new THREE.SphereGeometry(0.035, 16, 12), joint); o.add(s);
+    return o;
+  };
+  // Capsule from a bone to its child, sitting in the bone's own space so it turns with it.
+  const limb = (name, to, r) => {
+    const len = to.length(); if (len < 1e-4) return;
+    const g = new THREE.CapsuleGeometry(r, Math.max(0.001, len - 2 * r), 6, 12);
+    const m = new THREE.Mesh(g, mat);
+    m.position.copy(to).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), to.clone().normalize());
+    bones[name].add(m);
+  };
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  mk('hips', null, V(0, 0.95, 0));
+  mk('spine', 'hips', V(0, 0.12, 0));
+  mk('chest', 'spine', V(0, 0.16, 0));
+  mk('neck', 'chest', V(0, 0.2, 0));
+  mk('head', 'neck', V(0, 0.08, 0));
+  for (const [side, sx] of [['left', 1], ['right', -1]]) {
+    mk(side + 'UpperArm', 'chest', V(0.17 * sx, 0.16, 0));
+    mk(side + 'LowerArm', side + 'UpperArm', V(0.28 * sx, 0, 0));
+    mk(side + 'Hand', side + 'LowerArm', V(0.25 * sx, 0, 0));
+    mk(side + 'UpperLeg', 'hips', V(0.09 * sx, -0.05, 0));
+    mk(side + 'LowerLeg', side + 'UpperLeg', V(0, -0.42, 0));
+    mk(side + 'Foot', side + 'LowerLeg', V(0, -0.4, 0));
+    limb(side + 'UpperArm', V(0.28 * sx, 0, 0), 0.045);
+    limb(side + 'LowerArm', V(0.25 * sx, 0, 0), 0.04);
+    limb(side + 'Hand', V(0.08 * sx, 0, 0), 0.035);
+    limb(side + 'UpperLeg', V(0, -0.42, 0), 0.065);
+    limb(side + 'LowerLeg', V(0, -0.4, 0), 0.05);
+    limb(side + 'Foot', V(0, -0.03, 0.12), 0.04);
+  }
+  limb('hips', V(0, 0.12, 0), 0.11);
+  limb('spine', V(0, 0.16, 0), 0.12);
+  limb('chest', V(0, 0.17, 0), 0.13);
+  limb('neck', V(0, 0.08, 0), 0.04);
+  // Head with eyes and a mouth that follow your face.
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 24, 18), mat);
+  head.position.set(0, 0.1, 0); bones.head.add(head);
+  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x101018 });
+  const eyes = {};
+  for (const [side, sx] of [['left', 1], ['right', -1]]) {
+    const e = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 10), eyeMat);
+    e.position.set(0.038 * sx, 0.12, 0.098); bones.head.add(e); eyes[side] = e;
+  }
+  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.012, 0.01), new THREE.MeshStandardMaterial({ color: 0x8a2a3a }));
+  mouth.position.set(0, 0.055, 0.105); bones.head.add(mouth);
+  return {
+    kind: 'mannequin', root,
+    bone: n => bones[n] || null,
+    setExpr: (n, v) => {
+      if (n === 'blinkLeft') eyes.left.scale.y = 1 - 0.9 * v;
+      if (n === 'blinkRight') eyes.right.scale.y = 1 - 0.9 * v;
+      if (n === 'aa') mouth.scale.y = 1 + 4 * v;
+      if (n === 'happy') mouth.scale.x = 1 + 0.5 * v;
+    },
+    flip: false
+  };
+}
+
+// ---------------------------------------------------------------- loading your own model
+const MIXAMO = {
+  hips: 'Hips', spine: 'Spine', chest: 'Spine1', upperChest: 'Spine2', neck: 'Neck', head: 'Head',
+  leftUpperArm: 'LeftArm', leftLowerArm: 'LeftForeArm', leftHand: 'LeftHand',
+  rightUpperArm: 'RightArm', rightLowerArm: 'RightForeArm', rightHand: 'RightHand',
+  leftUpperLeg: 'LeftUpLeg', leftLowerLeg: 'LeftLeg', leftFoot: 'LeftFoot',
+  rightUpperLeg: 'RightUpLeg', rightLowerLeg: 'RightLeg', rightFoot: 'RightFoot'
+};
+export async function loadModelFile(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const loader = new GLTFLoader();
+    loader.register(p => new VRMLoaderPlugin(p));
+    const gltf = await loader.loadAsync(url);
+    const vrm = gltf.userData.vrm;
+    if (vrm) {
+      VRMUtils.removeUnnecessaryVertices(gltf.scene);
+      VRMUtils.rotateVRM0(vrm);        // older VRM 0.x models face the other way; turn them to match
+      vrm.scene.traverse(o => { o.frustumCulled = false; });
+      useModel({
+        kind: 'vrm', vrm, root: vrm.scene,
+        bone: n => vrm.humanoid.getNormalizedBoneNode(n),
+        setExpr: (n, v) => { if (vrm.expressionManager) vrm.expressionManager.setValue(n, v); },
+        flip: false
+      });
+      return `Loaded VRM model (${vrm.meta?.metaVersion === '0' ? 'VRM 0.x' : 'VRM 1.0'}).`;
+    }
+    // Plain GLB: look for a Mixamo-style skeleton.
+    const found = {};
+    gltf.scene.traverse(o => {
+      if (!o.isBone && o.type !== 'Bone') return;
+      const short = o.name.replace(/^mixamorig[:_]?/i, '');
+      for (const [k, v] of Object.entries(MIXAMO)) if (short === v) found[k] = o;
+    });
+    if (!found.hips || !found.leftUpperArm) throw new Error('no humanoid skeleton found. Use a VRM file, or a GLB with a Mixamo skeleton.');
+    gltf.scene.traverse(o => { o.frustumCulled = false; });
+    useModel({ kind: 'glb', root: gltf.scene, bone: n => found[n] || null, setExpr: () => {}, flip: false });
+    return 'Loaded GLB model (experimental: Mixamo skeletons only, no face).';
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+export function useMannequin() { useModel(buildMannequin()); }
+
+// ---------------------------------------------------------------- driving the model
+const ALL_BONES = ['hips', 'spine', 'chest', 'neck', 'head',
+  'leftUpperArm', 'leftLowerArm', 'leftHand', 'rightUpperArm', 'rightLowerArm', 'rightHand',
+  'leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot'];
+const FINGERS = ['Thumb', 'Index', 'Middle', 'Ring', 'Little'];
+const SEGS = ['Proximal', 'Intermediate', 'Distal'];
+// Kalidokit uses VRM 0.x names for the thumb; VRM 1.0 renamed them one step down.
+const vrmFinger = (side, f, seg) => f === 'Thumb'
+  ? side + 'Thumb' + ({ Proximal: 'Metacarpal', Intermediate: 'Proximal', Distal: 'Distal' })[seg]
+  : side + f + seg;
+
+// Relaxed pose used when a limb can't be seen: arms down, legs straight.
+const RELAX = {
+  leftUpperArm: new THREE.Euler(0, 0, -1.2), rightUpperArm: new THREE.Euler(0, 0, 1.2),
+  leftLowerArm: new THREE.Euler(0, 0, -0.15), rightLowerArm: new THREE.Euler(0, 0, 0.15)
+};
+const relaxQ = n => new THREE.Quaternion().setFromEuler(RELAX[n] || new THREE.Euler());
+
+// Kalidokit gives rotations for models facing away (VRM 0.x); turning them to face +Z flips X and Z.
+const toQ = r => new THREE.Quaternion().setFromEuler(new THREE.Euler(-r.x, r.y, -r.z, 'XYZ'));
+
+// Turn a bone towards a target, never faster than maxStep radians a frame, so a glitch can't snap it.
+const MAX_STEP = 0.5;
+function turn(name, target, lerp = 0.55) {
+  const b = model && model.bone(name);
+  if (!b || !target) return;
+  const rest = model.rest[name] || new THREE.Quaternion();
+  const goal = rest.clone().multiply(target);
+  const angle = b.quaternion.angleTo(goal);
+  if (angle < 1e-5) return;
+  const step = Math.min(angle * lerp, MAX_STEP);
+  b.quaternion.rotateTowards(goal, step);
+}
+
+// Landmark helpers. Mirror view: flip left/right so the model copies what you see on screen.
+const SWAP = [[1, 4], [2, 5], [3, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16], [17, 18], [19, 20], [21, 22],
+  [23, 24], [25, 26], [27, 28], [29, 30], [31, 32]];
+function mirrorPose(lms, is3d) {
+  if (!lms) return lms;
+  const out = lms.map(p => ({ ...p, x: is3d ? -p.x : 1 - p.x }));
+  for (const [a, b] of SWAP) { const t = out[a]; out[a] = out[b]; out[b] = t; }
+  return out;
+}
+const vis = (lms, ids, min = 0.6) => lms && ids.every(i => (lms[i].visibility ?? 1) >= min);
+
+let placed = false, lastSeen = 0;
+const pos = new THREE.Vector3(), tmp = new THREE.Vector3();
+let scale = 1;
+
+/**
+ * Call once per video frame.
+ * pose2d/world: tracker landmarks (unmirrored). face: face landmarks. blend: {name: 0..1} after the scan baseline.
+ * hands: [{lm, side:'left'|'right'}] in person terms. mirror: the view is mirrored.
+ */
+export function updateAvatar({ pose2d, world, face, blend, hands, mirror, show, videoW, videoH, render = true }) {
+  if (!renderer) return;
+  if (videoW && videoH) setFrameAspect(videoW / videoH);
+  const now = performance.now();
+  if (!show) { holder.visible = false; renderer.render(scene, camera); return; }
+
+  if (pose2d && world) {
+    lastSeen = now;
+    // Kalidokit expects a selfie (mirrored) image. Feed it that, whatever the screen shows,
+    // so the model copies you on screen. Positions use what's actually on screen.
+    const disp = mirror ? pose2d.map(p => ({ ...p, x: 1 - p.x })) : pose2d;
+    const s2 = mirror ? pose2d : mirrorPose(pose2d, false);
+    const s3 = mirror ? world : mirrorPose(world, true);
+    let rig = null;
+    try { rig = Kalidokit.Pose.solve(s3, s2, { runtime: 'mediapipe', imageSize: { width: videoW || 1280, height: videoH || 720 }, enableLegs: true }); }
+    catch (e) { rig = null; }
+
+    if (rig) {
+      turn('hips', toQ({ x: rig.Hips.rotation.x * 0.7, y: rig.Hips.rotation.y * 0.7, z: rig.Hips.rotation.z * 0.7 }));
+      turn('chest', toQ({ x: rig.Spine.x * 0.25, y: rig.Spine.y * 0.25, z: rig.Spine.z * 0.25 }));
+      turn('spine', toQ({ x: rig.Spine.x * 0.45, y: rig.Spine.y * 0.45, z: rig.Spine.z * 0.45 }));
+      const limbs = [
+        // In selfie data, the model's left side comes from landmarks 12/14/16 and 24/26/28.
+        ['LeftUpperArm', 'leftUpperArm', [12, 14]], ['LeftLowerArm', 'leftLowerArm', [14, 16]],
+        ['RightUpperArm', 'rightUpperArm', [11, 13]], ['RightLowerArm', 'rightLowerArm', [13, 15]],
+        ['LeftUpperLeg', 'leftUpperLeg', [24, 26]], ['LeftLowerLeg', 'leftLowerLeg', [26, 28]],
+        ['RightUpperLeg', 'rightUpperLeg', [23, 25]], ['RightLowerLeg', 'rightLowerLeg', [25, 27]]
+      ];
+      for (const [k, bone, ids] of limbs) {
+        const r = rig[k];
+        // Only follow a limb the tracker can clearly see; otherwise ease it to a relaxed pose.
+        const ok = r && vis(s2, ids);
+        turn(bone, ok ? toQ(r) : relaxQ(bone), ok ? 0.55 : 0.12);
+      }
+    }
+    placeOverlay(disp);
+  } else if (now - lastSeen > 1500) {
+    holder.visible = false;
+  }
+
+  // Head and expressions from the face tracker.
+  if (face) {
+    try {
+      const f = Kalidokit.Face.solve(mirror ? face : face.map(p => ({ ...p, x: 1 - p.x })),
+        { runtime: 'mediapipe', imageSize: { width: videoW || 1280, height: videoH || 720 } });
+      if (f) {
+        turn('neck', toQ({ x: f.head.x * 0.5, y: f.head.y * 0.5, z: f.head.z * 0.5 }));
+        turn('head', toQ({ x: f.head.x * 0.5, y: f.head.y * 0.5, z: f.head.z * 0.5 }));
+      }
+    } catch (e) {}
+  }
+  if (blend) {
+    // In a mirrored view your left eye is on the model's right side.
+    const bl = blend.eyeBlinkLeft ?? 0, br = blend.eyeBlinkRight ?? 0;
+    model.setExpr('blinkLeft', mirror ? br : bl);
+    model.setExpr('blinkRight', mirror ? bl : br);
+    model.setExpr('aa', Math.min(1, (blend.jawOpen ?? 0) * 1.3));
+    model.setExpr('happy', ((blend.mouthSmileLeft ?? 0) + (blend.mouthSmileRight ?? 0)) / 2);
+    model.setExpr('ou', blend.mouthPucker ?? 0);
+  }
+
+  // Fingers (VRM and mannequin hands only turn at the wrist; VRM models get full fingers).
+  if (hands && model.kind === 'vrm') {
+    for (const h of hands) {
+      // Same selfie rule as the body: on screen, your hand and the model's hand are on the same side.
+      const flip = s => (s === 'left' ? 'right' : 'left');
+      const lm = mirror ? h.lm : h.lm.map(p => ({ ...p, x: 1 - p.x }));
+      const modelSide = mirror ? flip(h.side) : h.side;
+      const K = modelSide === 'left' ? 'Left' : 'Right';
+      let r = null;
+      try { r = Kalidokit.Hand.solve(lm, K); } catch (e) {}
+      if (!r) continue;
+      for (const f of FINGERS) for (const seg of SEGS) {
+        const v = r[K + f + seg];
+        if (v) turn(vrmFinger(modelSide, f, seg), toQ(v), 0.6);
+      }
+    }
+  }
+
+  if (model.vrm) model.vrm.update(1 / 30);
+  if (render) renderer.render(scene, camera);
+}
+
+// Scale the model to your torso and stand it where you are on screen.
+function placeOverlay(p2) {
+  const A = frameAspect;
+  const S = p => new THREE.Vector3((p.x - 0.5) * A, 0.5 - p.y, 0);     // screen point -> scene point
+  const ok = i => (p2[i].visibility ?? 1) >= 0.5;
+  if (!ok(11) || !ok(12)) return;
+  const sh = S(p2[11]).add(S(p2[12])).multiplyScalar(0.5);
+  let torso, hipsAt;
+  if (ok(23) && ok(24)) {
+    const hp = S(p2[23]).add(S(p2[24])).multiplyScalar(0.5);
+    torso = sh.distanceTo(hp);
+    hipsAt = hp;
+  } else {
+    torso = S(p2[11]).distanceTo(S(p2[12])) * 1.4;
+    hipsAt = sh.clone().add(new THREE.Vector3(0, -torso, 0));
+  }
+  const targetScale = torso / model.torso;
+  // Where the model's root must go so its hips land on your hips.
+  tmp.copy(model.hipsRest).multiplyScalar(targetScale);
+  const targetPos = hipsAt.clone().sub(tmp);
+  if (!placed) { scale = targetScale; pos.copy(targetPos); placed = true; }
+  else { scale += (targetScale - scale) * 0.35; pos.lerp(targetPos, 0.45); }
+  holder.scale.setScalar(scale);
+  holder.position.copy(pos);
+  holder.visible = true;
+}
+
+// For testing: pose a model straight from landmarks without a camera.
+export const _debug = { get model() { return model; }, scene: () => scene, render: () => renderer.render(scene, camera) };
