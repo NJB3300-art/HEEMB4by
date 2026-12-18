@@ -6,7 +6,7 @@ import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import * as Kalidokit from 'kalidokit';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
-import { autoRig } from './autorig.js?v=10';
+import { autoRig } from './autorig.js?v=11';
 
 // ---------------------------------------------------------------- scene
 let renderer, scene, camera, holder, canvas;
@@ -242,12 +242,38 @@ const RELAX = {
 };
 const relaxQ = n => new THREE.Quaternion().setFromEuler(RELAX[n] || new THREE.Euler());
 
+// One Euro filter: holds still when you're still, follows instantly when you move.
+class LP { constructor() { this.y = null; this.s = null; } f(v, a) { this.s = this.y === null ? v : a * v + (1 - a) * this.s; this.y = v; return this.s; } }
+class OneEuro {
+  constructor(minCutoff, beta) { this.mc = minCutoff; this.b = beta; this.x = new LP(); this.dx = new LP(); this.t = null; }
+  a(c, dt) { const tau = 1 / (2 * Math.PI * c); return 1 / (1 + tau / dt); }
+  f(v, t) {
+    if (this.t === null) { this.t = t; this.x.f(v, 1); this.dx.f(0, 1); return v; }
+    const dt = Math.max((t - this.t) / 1000, 1e-3); this.t = t;
+    const d = this.dx.f((v - (this.x.y ?? v)) / dt, this.a(1, dt));
+    return this.x.f(v, this.a(this.mc + this.b * Math.abs(d), dt));
+  }
+}
+const rotFilters = {};
+// Smooth a rotation target per bone. The head gets the steadiest setting (it wobbled when sitting still).
+function steady(name, r, now) {
+  if (!r) return r;
+  let f = rotFilters[name];
+  if (!f) {
+    const head = name === 'neck' || name === 'head';
+    const mk = () => new OneEuro(head ? 0.4 : 1.2, head ? 0.8 : 1.5);
+    f = rotFilters[name] = { x: mk(), y: mk(), z: mk() };
+  }
+  return { x: f.x.f(r.x, now), y: f.y.f(r.y, now), z: f.z.f(r.z, now) };
+}
+const placeF = { x: new OneEuro(0.8, 2.0), y: new OneEuro(0.8, 2.0), s: new OneEuro(0.5, 0.5) };
+
 // Kalidokit gives rotations for models facing away (VRM 0.x); turning them to face +Z flips X and Z.
 const toQ = r => new THREE.Quaternion().setFromEuler(new THREE.Euler(-r.x, r.y, -r.z, 'XYZ'));
 
 // Turn a bone towards a target, never faster than maxStep radians a frame, so a glitch can't snap it.
 const MAX_STEP = 1.2;   // about 70 degrees per update: a real fast move gets through, a 180-degree glitch flip does not
-function turn(name, target, lerp = 0.9) {
+function turn(name, target, lerp = 1.0) {
   const b = model && model.bone(name);
   if (!b || !target) return;
   let goal;
@@ -306,9 +332,10 @@ export function updateAvatar({ pose2d, world, face, blend, hands, mirror, show, 
     catch (e) { rig = null; }
 
     if (rig) {
-      turn('hips', toQ({ x: rig.Hips.rotation.x * 0.7, y: rig.Hips.rotation.y * 0.7, z: rig.Hips.rotation.z * 0.7 }));
-      turn('chest', toQ({ x: rig.Spine.x * 0.25, y: rig.Spine.y * 0.25, z: rig.Spine.z * 0.25 }));
-      turn('spine', toQ({ x: rig.Spine.x * 0.45, y: rig.Spine.y * 0.45, z: rig.Spine.z * 0.45 }));
+      const hr = steady('hips', rig.Hips.rotation, now), sp = steady('spine', rig.Spine, now);
+      turn('hips', toQ({ x: hr.x * 0.7, y: hr.y * 0.7, z: hr.z * 0.7 }));
+      turn('chest', toQ({ x: sp.x * 0.25, y: sp.y * 0.25, z: sp.z * 0.25 }));
+      turn('spine', toQ({ x: sp.x * 0.45, y: sp.y * 0.45, z: sp.z * 0.45 }));
       const limbs = [
         // In selfie data, the model's left side comes from landmarks 12/14/16 and 24/26/28.
         ['LeftUpperArm', 'leftUpperArm', [12, 14]], ['LeftLowerArm', 'leftLowerArm', [14, 16]],
@@ -320,7 +347,7 @@ export function updateAvatar({ pose2d, world, face, blend, hands, mirror, show, 
         const r = rig[k];
         // Only follow a limb the tracker can clearly see; otherwise ease it to a relaxed pose.
         const ok = r && vis(s2, ids);
-        turn(bone, ok ? toQ(r) : relaxQ(bone), ok ? 0.9 : 0.12);
+        turn(bone, ok ? toQ(steady(bone, r, now)) : relaxQ(bone), ok ? 1.0 : 0.12);
       }
     }
     placeOverlay(disp);
@@ -334,8 +361,9 @@ export function updateAvatar({ pose2d, world, face, blend, hands, mirror, show, 
       const f = Kalidokit.Face.solve(mirror ? face : face.map(p => ({ ...p, x: 1 - p.x })),
         { runtime: 'mediapipe', imageSize: { width: videoW || 1280, height: videoH || 720 } });
       if (f) {
-        turn('neck', toQ({ x: f.head.x * 0.5, y: f.head.y * 0.5, z: f.head.z * 0.5 }));
-        turn('head', toQ({ x: f.head.x * 0.5, y: f.head.y * 0.5, z: f.head.z * 0.5 }));
+        const h = steady('head', f.head, now);
+        turn('neck', toQ({ x: h.x * 0.5, y: h.y * 0.5, z: h.z * 0.5 }));
+        turn('head', toQ({ x: h.x * 0.5, y: h.y * 0.5, z: h.z * 0.5 }));
       }
     } catch (e) {}
   }
@@ -392,13 +420,15 @@ function placeOverlay(p2) {
   // A sudden jump in size in one frame is a tracking glitch: ignore it.
   if (placed && (targetScale > scale * 1.5 || targetScale < scale * 0.6)) { glitches++; if (glitches < 6) return; }
   glitches = 0;
-  if (!placed) { scale = targetScale; placed = true; }
-  // Size changes slowly (and shrinks slower still: turning sideways narrows your shoulders).
-  else scale += (targetScale - scale) * (targetScale > scale ? 0.12 : 0.04);
+  const now = performance.now();
+  // Shrinking is held back (turning sideways narrows your shoulders but you didn't get smaller).
+  const want = placed && targetScale < scale ? scale + (targetScale - scale) * 0.15 : targetScale;
+  scale = placeF.s.f(want, now);
+  placed = true;
   // Put the model's shoulders on your shoulders.
   tmp.copy(model.shouldersRest).multiplyScalar(scale);
   const targetPos = sh.clone().sub(tmp);
-  if (!holder.visible || pos.lengthSq() === 0) pos.copy(targetPos); else pos.lerp(targetPos, 0.7);
+  pos.set(placeF.x.f(targetPos.x, now), placeF.y.f(targetPos.y, now), 0);
   holder.scale.setScalar(scale);
   holder.position.copy(pos);
   holder.visible = true;

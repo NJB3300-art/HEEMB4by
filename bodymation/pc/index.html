@@ -25,6 +25,7 @@
   #stage { position: relative; width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; }
   #stage video, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   #stage video { opacity: .5; }
+  #stage.synced #video { opacity: 0; }
   #stage.mirror #video, #stage.mirror #canvas { transform: scaleX(-1); }
   #countdown { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; font-size: 110px; font-weight: 700; text-shadow: 0 2px 14px #000; pointer-events: none; }
   aside { font-size: 13px; }
@@ -38,7 +39,7 @@
 </head>
 <body>
 <header>
-  <h1>Bodymation PC <small>v10</small></h1>
+  <h1>Bodymation PC <small>v11</small></h1>
   <button id="startLocal" class="primary">Use this webcam</button>
   <label>Camera <select id="camera"><option value="">Default</option></select></label>
   <button id="linkPhone">Connect phone camera</button>
@@ -60,6 +61,7 @@
   <label><input id="meshOn" type="checkbox" checked> Full face mesh</label>
   <label><input id="handsOn" type="checkbox" checked> Hands</label>
   <label><input id="mirrorOn" type="checkbox" checked> Mirror</label>
+  <label title="Shows each video frame only after it is tracked, so the model and your body are always in step"><input id="syncOn" type="checkbox" checked> Sync video to model</label>
 </header>
 <div id="status">Loading tracking models...</div>
 <div id="link"></div>
@@ -99,7 +101,7 @@ window.addEventListener('error', e => { const s = document.getElementById('statu
 window.addEventListener('unhandledrejection', e => { const s = document.getElementById('status'); if (s) s.textContent = 'Error: ' + (e.reason && e.reason.message || e.reason); });
 // The 3D model loads on its own, so if it ever fails, cameras, phone link and tracking still work.
 let AV = null;
-import('./avatar.js?v=10')
+import('./avatar.js?v=11')
   .then(m => { try { m.initAvatar(document.getElementById('stage')); m.setAvatarMessage(t => { document.getElementById('status').textContent = t; }); AV = m; } catch (e) { console.error(e); document.getElementById('status').textContent = '3D model turned off: ' + e.message; } })
   .catch(e => { document.getElementById('status').textContent = '3D model could not load (' + e.message + '). Tracking still works.'; });
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
@@ -460,6 +462,10 @@ function loop() {
 
   const lw = Math.max(1.5, canvas.width / 400);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+  // Sync: draw the exact frame that was just tracked, so the model and the picture are the same moment.
+  const synced = $('syncOn').checked;
+  $('stage').classList.toggle('synced', synced);
+  if (synced) { ctx.globalAlpha = 0.85; ctx.drawImage(video, 0, 0, canvas.width, canvas.height); ctx.globalAlpha = 1; }
   const modelOn = $('modelOn').checked, linesOn = $('linesOn').checked || !modelOn;
   // Your hands, matched to your left/right wrist (landmark 15 is your left wrist).
   const handsForModel = [];
