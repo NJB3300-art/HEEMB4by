@@ -39,10 +39,9 @@
 </head>
 <body>
 <header>
-  <h1>Bodymation PC <small>v14</small></h1>
+  <h1>Bodymation PC <small>v15</small></h1>
   <button id="startLocal" class="primary">Use this webcam</button>
   <label>Camera <select id="camera"><option value="">Default</option></select></label>
-  <button id="linkPhone">Connect phone camera</button>
   <button id="scan">Scan my face</button>
   <label>Height <input id="height" type="range" min="140" max="210" step="1" value="185"> <span id="heightVal"></span></label>
   <label>Body model
@@ -64,7 +63,6 @@
   <label title="Shows each video frame only after it is tracked, so the model and your body are always in step"><input id="syncOn" type="checkbox" checked> Sync video to model</label>
 </header>
 <div id="status">Loading tracking models...</div>
-<div id="link"></div>
 <main>
   <div id="stage" class="mirror">
     <video id="video" playsinline muted autoplay></video>
@@ -84,7 +82,6 @@
   "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.6.1/lib/three-vrm.module.min.js",
   "kalidokit": "https://cdn.jsdelivr.net/npm/kalidokit@1.1.5/dist/kalidokit.es.js"
 } }</script>
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script type="module">
 import { FilesetResolver, PoseLandmarker, FaceLandmarker, HandLandmarker }
   from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
@@ -116,9 +113,9 @@ function crashReload() {
   location.reload();
 }
 let phoneActive = false;
-// The 3D model loads on its own, so if it ever fails, cameras, phone link and tracking still work.
+// The 3D model loads on its own, so if it ever fails, camera and tracking still work.
 let AV = null;
-import('./avatar.js?v=14')
+import('./avatar.js?v=15')
   .then(m => { try {
       m.initAvatar(document.getElementById('stage'));
       m.setAvatarMessage(t => { document.getElementById('status').textContent = t; });
@@ -279,7 +276,7 @@ async function init() {
   await loadPose($('model').value === 'auto' ? autoTier : $('model').value);
   face = await make(FaceLandmarker, FACE_URL, { numFaces: 1, outputFaceBlendshapes: true });
   hands = await make(HandLandmarker, HAND_URL, { numHands: 2 });
-  status(`Models ready (${delegateUsed}). Pick "Use this webcam" or "Connect phone camera".`);
+  status(`Models ready (${delegateUsed}). Press "Use this webcam".`);
 }
 
 // ---------- Saved scan ----------
@@ -321,45 +318,6 @@ async function openLocal() {
 }
 $('startLocal').onclick = () => { phoneActive = false; openLocal(); };
 $('camera').onchange = openLocal;
-
-// Phone link: this page waits for a call; the phone page sends its camera over WebRTC.
-let peer = null;
-$('linkPhone').onclick = () => {
-  if (peer) peer.destroy();
-  const code = Math.random().toString(36).slice(2, 6).toUpperCase();
-  peer = new Peer('bodymation-' + code);
-  const box = $('link');
-  box.style.display = 'block';
-  box.textContent = 'Setting up the link...';
-  peer.on('open', () => {
-    const url = location.href.replace(/\/pc\/?(index\.html)?(\?.*)?(#.*)?$/, '/cam/');
-    box.innerHTML = `On your phone (same Wi-Fi is best), open <b>${url}</b><br>and enter this code: <b class="code">${code}</b>`;
-  });
-  // The phone can also send its own tracking (body + face) on a data channel.
-  peer.on('connection', conn => {
-    if (!conn.metadata || conn.metadata.kind !== 'tracking') return;
-    conn.on('data', d => { if (d && d.t) { remote = d; remoteAt = performance.now(); } });
-    conn.on('close', () => { remote = null; });
-  });
-  peer.on('call', call => {
-    box.innerHTML = `Phone found (code <b>${code}</b>). Receiving video...`;
-    call.answer();
-    let got = false;
-    setTimeout(() => { if (!got) box.innerHTML = `Your phone reached the PC, but its video could not get through this network. Put both on the same Wi-Fi, turn off any VPN, and try again (code <b>${code}</b>).`; }, 20000);
-    call.on('error', e => { box.textContent = 'Phone link error: ' + (e.type || e.message); });
-    call.on('stream', s => {
-      got = true; phoneActive = true;
-      useStream(s, 'phone');
-      box.innerHTML = `Phone connected (code <b>${code}</b>).`;
-      $('mirrorOn').checked = false; $('stage').classList.remove('mirror');
-    });
-    call.on('close', () => { box.innerHTML = `Phone disconnected. On the phone, press Connect again (code <b>${code}</b>).`; });
-  });
-  peer.on('error', e => {
-    if (e.type === 'unavailable-id') { $('linkPhone').onclick(); return; }
-    box.textContent = 'Link error: ' + e.type + '. Try again.';
-  });
-};
 
 // ---------- Drawing ----------
 const C = {
@@ -419,9 +377,6 @@ function showFace(cats) {
 // ---------- Main loop: all models on the same frame, then one clean redraw ----------
 let lastTime = -1, frames = 0, fpsT = performance.now(), msSum = 0, trackErrors = 0, recovering = false;
 let frameNo = 0, speedMode = false, lastHands = null, handsNeeded = true;
-// Tracking sent by the phone (when "Track on this phone" is on). Used while fresh (< 0.4 s old).
-let remote = null, remoteAt = 0, remoteFrames = 0;
-const unpack = (a, vis) => a && a.map(q => vis ? { x: q[0], y: q[1], z: q[2], visibility: q[3] } : { x: q[0], y: q[1], z: q[2] });
 // Auto body model: climb to the most accurate model your laptop can keep up with, and step down
 // only while the graphics chip is struggling. Checked once a second, with a pause after each switch.
 const TIERS = ['lite', 'full', 'heavy'], TIER_NAME = { lite: 'Fast', full: 'Accurate', heavy: 'Best' };
@@ -461,15 +416,8 @@ function loop() {
     canvas.width = video.videoWidth; canvas.height = video.videoHeight;
   }
   const t = performance.now();
-  const fromPhone = remote && performance.now() - remoteAt < 400;
   let pr, fr = null, hr = null;
   frameNo++;
-  if (fromPhone) {
-    // The phone did the tracking: no work for this laptop's graphics chip.
-    remoteFrames++;
-    pr = { landmarks: remote.pose ? [unpack(remote.pose, true)] : [], worldLandmarks: remote.world ? [unpack(remote.world, true)] : [] };
-    fr = { faceLandmarks: remote.face ? [unpack(remote.face, false)] : [], faceBlendshapes: remote.blend ? [{ categories: remote.blend.map(([categoryName, score]) => ({ categoryName, score })) }] : [] };
-  } else {
   // Speed mode (slow graphics chips): body every frame, face and hands take turns.
   const doFace = $('faceOn').checked && (!speedMode || frameNo % 2 === 0);
   // Hands only when something uses them: the tracking lines, or a VRM model's fingers.
@@ -491,7 +439,6 @@ function loop() {
     // Usually the graphics chip dropped the tracker. After a few failures, reload the models.
     if (++trackErrors === 5) recoverTracking();
     return;
-  }
   }
   msSum += performance.now() - t;
 
@@ -522,7 +469,7 @@ function loop() {
   const lw = Math.max(1.5, canvas.width / 400);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   // Sync: draw the exact frame that was just tracked, so the model and the picture are the same moment.
-  const synced = $('syncOn').checked && !fromPhone;
+  const synced = $('syncOn').checked;
   $('stage').classList.toggle('synced', synced);
   if (synced) { ctx.globalAlpha = 0.85; ctx.drawImage(video, 0, 0, canvas.width, canvas.height); ctx.globalAlpha = 1; }
   const modelOn = $('modelOn').checked, linesOn = $('linesOn').checked || !modelOn;
@@ -563,8 +510,8 @@ function loop() {
     const full = cp + ($('faceOn').checked ? cf : 0) + (handsNeeded ? ch : 0);
     if (cost.n > 5) { if (!speedMode && full > 45) speedMode = true; else if (speedMode && full < 28) speedMode = false; }
     autoBody(cp);
-    Object.assign(cost, { pose: 0, face: 0, hands: 0, n: 0, nf: 0, nh: 0 }); remoteFrames = 0;
-    $('perf').innerHTML = (remote && performance.now() - remoteAt < 400 ? `<b style="color:#9f9">Tracking on your phone</b> (${remoteFrames} updates/s)<br>` : '') + `Tracking: <b>${fps.toFixed(0)} fps</b><br>Body ${cp.toFixed(0)} ms · Face ${cf.toFixed(0)} ms · Hands ${handsNeeded ? ch.toFixed(0) + ' ms' : 'off (not needed)'}<br>Body model: ${$('model').value === 'auto' ? TIER_NAME[autoTier] + ' (auto)' : TIER_NAME[$('model').value]}<br>Speed mode: ${speedMode ? 'on (face and hands take turns)' : 'off'}<br>Runs on: ${delegateUsed}<br>Video: ${video.videoWidth}×${video.videoHeight}` +
+    Object.assign(cost, { pose: 0, face: 0, hands: 0, n: 0, nf: 0, nh: 0 });
+    $('perf').innerHTML = `Tracking: <b>${fps.toFixed(0)} fps</b><br>Body ${cp.toFixed(0)} ms · Face ${cf.toFixed(0)} ms · Hands ${handsNeeded ? ch.toFixed(0) + ' ms' : 'off (not needed)'}<br>Body model: ${$('model').value === 'auto' ? TIER_NAME[autoTier] + ' (auto)' : TIER_NAME[$('model').value]}<br>Speed mode: ${speedMode ? 'on (face and hands take turns)' : 'off'}<br>Runs on: ${delegateUsed}<br>Video: ${video.videoWidth}×${video.videoHeight}` +
       (scan ? `<br>Scan: ${scan.heightCm} cm` + (scan.scale ? `, scale ×${scan.scale.toFixed(2)}` : '') : '<br>No face scan yet');
     frames = 0; msSum = 0; fpsT = now;
   }
