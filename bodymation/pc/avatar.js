@@ -6,7 +6,7 @@ import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import * as Kalidokit from 'kalidokit';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
-import { autoRig } from './autorig.js?v=14';
+import { autoRig } from './autorig.js?v=16';
 
 // ---------------------------------------------------------------- scene
 let renderer, scene, camera, holder, canvas;
@@ -89,6 +89,8 @@ function useModel(m) {
   m.shoulderAboveHips = sh.clone().sub(hips);
   m.rest = {};
   for (const n of ALL_BONES) { const b = m.bone(n); if (b) m.rest[n] = b.quaternion.clone(); }
+  m.restWorld = {};
+  for (const n of ALL_BONES) { const b = m.bone(n); if (b) m.restWorld[n] = b.getWorldQuaternion(new THREE.Quaternion()); }
   placed = false;
 }
 
@@ -312,6 +314,120 @@ function turn(name, target, lerp = 1.0) {
   b.quaternion.rotateTowards(goal, step);
 }
 
+
+// ---------------------------------------------------------------- direct driving (v16)
+// Each bone is pointed at the next joint, using the tracked points as they appear on screen
+// plus the tracker's depth. No angle-guessing step, so the model can't twist into poses the lines don't show.
+const PERSON = {
+  left:  { sh: 11, el: 13, wr: 15, hip: 23, kn: 25, an: 27, toe: 31, ear: 7 },
+  right: { sh: 12, el: 14, wr: 16, hip: 24, kn: 26, an: 28, toe: 32, ear: 8 }
+};
+const CHILD = { leftUpperArm: 'leftLowerArm', leftLowerArm: 'leftHand', rightUpperArm: 'rightLowerArm', rightLowerArm: 'rightHand',
+  leftUpperLeg: 'leftLowerLeg', leftLowerLeg: 'leftFoot', rightUpperLeg: 'rightLowerLeg', rightLowerLeg: 'rightFoot' };
+const zFilters = [], facePtFilters = {};
+const UP = new THREE.Vector3(0, 1, 0);
+
+// Point a bone so the direction to its child joint matches dir (in the model's own space).
+// Starts from the bone's rest pose every time, so nothing drifts or twists up over time.
+function aim(name, dir, lerp = 0.75) {
+  const b = model.bone(name), cn = CHILD[name], c = cn && model.bone(cn);
+  if (!b || !c || !dir || dir.lengthSq() < 1e-10) return;
+  const parentW = b.parent.getWorldQuaternion(new THREE.Quaternion());
+  const base = parentW.clone().multiply(model.rest[name] || new THREE.Quaternion());
+  const cur = c.position.clone().applyQuaternion(base).normalize();
+  const delta = new THREE.Quaternion().setFromUnitVectors(cur, dir.clone().normalize());
+  const goal = parentW.clone().invert().multiply(delta).multiply(base);
+  const angle = b.quaternion.angleTo(goal);
+  if (angle > 1e-5) b.quaternion.rotateTowards(goal, Math.min(angle * lerp, MAX_STEP));
+}
+// Set a bone's facing from a body frame (right/up/forward), relative to how it faced at rest.
+function face3(name, frame, lerp = 0.6) {
+  const b = model.bone(name);
+  if (!b || !frame) return;
+  const parentW = b.parent.getWorldQuaternion(new THREE.Quaternion());
+  const goalW = frame.clone().multiply(model.restWorld[name] || new THREE.Quaternion());
+  const goal = parentW.clone().invert().multiply(goalW);
+  const angle = b.quaternion.angleTo(goal);
+  if (angle > 1e-5) b.quaternion.rotateTowards(goal, Math.min(angle * lerp, MAX_STEP));
+}
+// Rotation that turns the rest frame (X right, Y up, Z towards you) into this one.
+function frameFrom(xAxis, up) {
+  const y = up.clone().normalize();
+  const x = xAxis.clone().sub(y.clone().multiplyScalar(xAxis.dot(y))).normalize();
+  if (!isFinite(x.x) || x.lengthSq() < 0.5) return null;
+  const z = new THREE.Vector3().crossVectors(x, y);
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
+
+function driveFromPoints(pts, raw, world, faceLm, mirror, now) {
+  if (!model || !pts || !raw) return;
+  const A = frameAspect;
+  const inFrame = i => raw[i] && pts[i] && (raw[i].visibility ?? 1) >= 0.6 && raw[i].x >= 0 && raw[i].x <= 1 && raw[i].y >= 0 && raw[i].y <= 1;
+  if (!inFrame(11) || !inFrame(12)) return;
+  // Screen position (as you see it) in picture-height units, plus depth from the tracker's 3D estimate.
+  const shW3 = Math.hypot(world[11].x - world[12].x, world[11].y - world[12].y, world[11].z - world[12].z) || 0.35;
+  const sx = i => (mirror ? 1 - pts[i].x : pts[i].x) * A, sy = i => pts[i].y;
+  const shW2 = Math.hypot(sx(11) - sx(12), sy(11) - sy(12)) || 0.1;
+  const k = shW2 / shW3;   // metres -> picture units
+  const P = i => {
+    if (!zFilters[i]) zFilters[i] = new OneEuro(1.0, 0.8);
+    const z = zFilters[i].f(world[i].z, now);
+    return new THREE.Vector3(sx(i), -sy(i), -z * k * 0.8);   // depth slightly damped: it's the least reliable part
+  };
+  // On screen, the model's left side is the side of you that appears on the right.
+  const L = mirror ? PERSON.right : PERSON.left, R = mirror ? PERSON.left : PERSON.right;
+  const shL = P(L.sh), shR = P(R.sh), shMid = shL.clone().add(shR).multiplyScalar(0.5);
+  const hipsSeen = inFrame(L.hip) && inFrame(R.hip);
+  const hipMid = hipsSeen ? P(L.hip).add(P(R.hip)).multiplyScalar(0.5) : null;
+  const up = hipMid ? shMid.clone().sub(hipMid) : UP.clone();
+
+  // Body: hips face the way your hips face, chest the way your shoulders face.
+  const chestF = frameFrom(shL.clone().sub(shR), up);
+  const hipF = hipsSeen ? frameFrom(P(L.hip).sub(P(R.hip)), up) : chestF;
+  if (hipF) face3('hips', hipF, 0.6);
+  if (chestF && hipF) face3('spine', hipF.clone().slerp(chestF, 0.5), 0.6);
+  if (chestF) face3('chest', chestF, 0.6);
+
+  // Arms and legs: point each bone at the next joint. Limbs out of view relax (arms down, legs straight).
+  const limb = (bone, a, b, relaxDir) => {
+    if (inFrame(a) && inFrame(b)) aim(bone, P(b).sub(P(a)), 0.75);
+    else aim(bone, relaxDir, 0.12);
+  };
+  const down = new THREE.Vector3(0, -1, 0);
+  limb('leftUpperArm', L.sh, L.el, new THREE.Vector3(0.25, -1, 0));
+  limb('leftLowerArm', L.el, L.wr, new THREE.Vector3(0.1, -1, 0));
+  limb('rightUpperArm', R.sh, R.el, new THREE.Vector3(-0.25, -1, 0));
+  limb('rightLowerArm', R.el, R.wr, new THREE.Vector3(-0.1, -1, 0));
+  limb('leftUpperLeg', L.hip, L.kn, down);
+  limb('leftLowerLeg', L.kn, L.an, down);
+  limb('rightUpperLeg', R.hip, R.kn, down);
+  limb('rightLowerLeg', R.kn, R.an, down);
+
+  // Head: from the face (forehead-chin for up, cheek to cheek for sideways), kept within what a neck can do.
+  let headF = null;
+  if (faceLm && faceLm.length > 454) {
+    const F = i => {
+      if (!facePtFilters[i]) facePtFilters[i] = [new OneEuro(0.6, 0.6), new OneEuro(0.6, 0.6), new OneEuro(0.6, 0.6)];
+      const f = facePtFilters[i], p = faceLm[i];
+      return new THREE.Vector3(f[0].f((mirror ? 1 - p.x : p.x) * A, now), -f[1].f(p.y, now), -f[2].f(p.z * A, now));
+    };
+    // 234 and 454 are the cheek edges; on screen the model's left cheek is the one on the right.
+    const cheekA = F(454), cheekB = F(234);
+    const side = mirror ? cheekB.clone().sub(cheekA) : cheekA.clone().sub(cheekB);
+    headF = frameFrom(side, F(10).sub(F(152)));
+  }
+  if (headF && chestF) {
+    // Never further than 70 degrees from the chest: that's where a "broken neck" starts.
+    const rel = chestF.clone().invert().multiply(headF);
+    const ang = 2 * Math.acos(Math.min(1, Math.abs(rel.w)));
+    if (ang > 1.22) headF = chestF.clone().multiply(new THREE.Quaternion().slerp(rel, 1.22 / ang));
+    face3('neck', chestF.clone().slerp(headF, 0.5), 0.6);
+    face3('head', headF, 0.6);
+  } else if (chestF) {
+    face3('neck', chestF, 0.2); face3('head', chestF, 0.2);
+  }
+}
+
 // Landmark helpers. Mirror view: flip left/right so the model copies what you see on screen.
 const SWAP = [[1, 4], [2, 5], [3, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16], [17, 18], [19, 20], [21, 22],
   [23, 24], [25, 26], [27, 28], [29, 30], [31, 32]];
@@ -332,7 +448,7 @@ let scale = 1;
  * pose2d/world: tracker landmarks (unmirrored). face: face landmarks. blend: {name: 0..1} after the scan baseline.
  * hands: [{lm, side:'left'|'right'}] in person terms. mirror: the view is mirrored.
  */
-export function updateAvatar({ pose2d, world, face, blend, hands, mirror, show, videoW, videoH, render = true }) {
+export function updateAvatar({ pose2d, poseSmooth, world, face, blend, hands, mirror, show, videoW, videoH, render = true }) {
   if (!renderer) return;
   if (videoW && videoH) setFrameAspect(videoW / videoH);
   const now = performance.now();
@@ -341,51 +457,15 @@ export function updateAvatar({ pose2d, world, face, blend, hands, mirror, show, 
 
   if (pose2d && world) {
     lastSeen = now;
-    // Kalidokit expects a selfie (mirrored) image. Feed it that, whatever the screen shows,
-    // so the model copies you on screen. Positions use what's actually on screen.
     const disp = mirror ? pose2d.map(p => ({ ...p, x: 1 - p.x })) : pose2d;
-    const s2 = mirror ? pose2d : mirrorPose(pose2d, false);
-    const s3 = mirror ? world : mirrorPose(world, true);
-    let rig = null;
-    try { rig = Kalidokit.Pose.solve(s3, s2, { runtime: 'mediapipe', imageSize: { width: videoW || 1280, height: videoH || 720 }, enableLegs: true }); }
-    catch (e) { rig = null; }
-
-    if (rig) {
-      const hr = steady('hips', rig.Hips.rotation, now), sp = steady('spine', rig.Spine, now);
-      turn('hips', toQ({ x: hr.x * 0.7, y: hr.y * 0.7, z: hr.z * 0.7 }));
-      turn('chest', toQ({ x: sp.x * 0.25, y: sp.y * 0.25, z: sp.z * 0.25 }));
-      turn('spine', toQ({ x: sp.x * 0.45, y: sp.y * 0.45, z: sp.z * 0.45 }));
-      const limbs = [
-        // In selfie data, the model's left side comes from landmarks 12/14/16 and 24/26/28.
-        ['LeftUpperArm', 'leftUpperArm', [12, 14]], ['LeftLowerArm', 'leftLowerArm', [14, 16]],
-        ['RightUpperArm', 'rightUpperArm', [11, 13]], ['RightLowerArm', 'rightLowerArm', [13, 15]],
-        ['LeftUpperLeg', 'leftUpperLeg', [24, 26]], ['LeftLowerLeg', 'leftLowerLeg', [26, 28]],
-        ['RightUpperLeg', 'rightUpperLeg', [23, 25]], ['RightLowerLeg', 'rightLowerLeg', [25, 27]]
-      ];
-      for (const [k, bone, ids] of limbs) {
-        const r = rig[k];
-        // Only follow a limb the tracker can clearly see; otherwise ease it to a relaxed pose.
-        const ok = r && vis(s2, ids);
-        turn(bone, ok ? toQ(steady(bone, r, now)) : relaxQ(bone), ok ? 1.0 : 0.12);
-      }
-    }
+    // Drive the model straight from the same smoothed points the tracking lines use:
+    // each bone points along the line between the two joints it connects.
+    driveFromPoints(poseSmooth || pose2d, pose2d, world, face, mirror, now);
     placeOverlay(disp);
   } else if (now - lastSeen > 1500) {
     holder.visible = false;
   }
 
-  // Head and expressions from the face tracker.
-  if (face) {
-    try {
-      const f = Kalidokit.Face.solve(mirror ? face : face.map(p => ({ ...p, x: 1 - p.x })),
-        { runtime: 'mediapipe', imageSize: { width: videoW || 1280, height: videoH || 720 } });
-      if (f) {
-        const h = steady('head', f.head, now);
-        turn('neck', toQ({ x: h.x * 0.5, y: h.y * 0.5, z: h.z * 0.5 }));
-        turn('head', toQ({ x: h.x * 0.5, y: h.y * 0.5, z: h.z * 0.5 }));
-      }
-    } catch (e) {}
-  }
   if (blend) {
     // In a mirrored view your left eye is on the model's right side.
     const bl = blend.eyeBlinkLeft ?? 0, br = blend.eyeBlinkRight ?? 0;

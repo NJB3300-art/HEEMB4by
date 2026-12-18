@@ -39,7 +39,7 @@
 </head>
 <body>
 <header>
-  <h1>Bodymation PC <small>v15</small></h1>
+  <h1>Bodymation PC <small>v16</small></h1>
   <button id="startLocal" class="primary">Use this webcam</button>
   <label>Camera <select id="camera"><option value="">Default</option></select></label>
   <button id="scan">Scan my face</button>
@@ -115,7 +115,7 @@ function crashReload() {
 let phoneActive = false;
 // The 3D model loads on its own, so if it ever fails, camera and tracking still work.
 let AV = null;
-import('./avatar.js?v=15')
+import('./avatar.js?v=16')
   .then(m => { try {
       m.initAvatar(document.getElementById('stage'));
       m.setAvatarMessage(t => { document.getElementById('status').textContent = t; });
@@ -482,7 +482,7 @@ function loop() {
     }
   }
   if (AV) AV.updateAvatar({
-    pose2d: gatedRaw, world: latest.world, face: latest.faceRaw,
+    pose2d: gatedRaw, poseSmooth: body, world: latest.world, face: latest.faceRaw,
     blend: latest.blend ? faceValues(latest.blend) : null, hands: handsForModel,
     mirror: $('mirrorOn').checked, show: modelOn, videoW: video.videoWidth, videoH: video.videoHeight
   });
