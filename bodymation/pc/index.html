@@ -39,14 +39,14 @@
 </head>
 <body>
 <header>
-  <h1>Bodymation PC <small>v12</small></h1>
+  <h1>Bodymation PC <small>v13</small></h1>
   <button id="startLocal" class="primary">Use this webcam</button>
   <label>Camera <select id="camera"><option value="">Default</option></select></label>
   <button id="linkPhone">Connect phone camera</button>
   <button id="scan">Scan my face</button>
   <label>Height <input id="height" type="range" min="140" max="210" step="1" value="185"> <span id="heightVal"></span></label>
   <label>Body model
-    <select id="model"><option value="full" selected>Accurate</option><option value="lite">Fast</option><option value="heavy">Best (slow)</option></select>
+    <select id="model"><option value="auto" selected>Auto (best my laptop can run)</option><option value="heavy">Best</option><option value="full">Accurate</option><option value="lite">Fast</option></select>
   </label>
   <label>Smoothing <input id="minCutoff" type="range" min="0" max="10" step="1" value="6"> <span id="minCutoffVal"></span></label>
   <label>Responsiveness <input id="beta" type="range" min="0" max="1" step="0.01" value="0.3"> <span id="betaVal"></span></label>
@@ -118,7 +118,7 @@ function crashReload() {
 let phoneActive = false;
 // The 3D model loads on its own, so if it ever fails, cameras, phone link and tracking still work.
 let AV = null;
-import('./avatar.js?v=12')
+import('./avatar.js?v=13')
   .then(m => { try {
       m.initAvatar(document.getElementById('stage'));
       m.setAvatarMessage(t => { document.getElementById('status').textContent = t; });
@@ -276,7 +276,7 @@ async function loadPose(variant) {
 }
 async function init() {
   vision = await FilesetResolver.forVisionTasks(WASM);
-  await loadPose($('model').value);
+  await loadPose($('model').value === 'auto' ? autoTier : $('model').value);
   face = await make(FaceLandmarker, FACE_URL, { numFaces: 1, outputFaceBlendshapes: true });
   hands = await make(HandLandmarker, HAND_URL, { numHands: 2 });
   status(`Models ready (${delegateUsed}). Pick "Use this webcam" or "Connect phone camera".`);
@@ -412,7 +412,26 @@ function showFace(cats) {
 
 // ---------- Main loop: all models on the same frame, then one clean redraw ----------
 let lastTime = -1, frames = 0, fpsT = performance.now(), msSum = 0, trackErrors = 0, recovering = false;
-let frameNo = 0, speedMode = false, lastHands = null, autoLite = false, handsNeeded = true;
+let frameNo = 0, speedMode = false, lastHands = null, handsNeeded = true;
+// Auto body model: climb to the most accurate model your laptop can keep up with, and step down
+// only while the graphics chip is struggling. Checked once a second, with a pause after each switch.
+const TIERS = ['lite', 'full', 'heavy'], TIER_NAME = { lite: 'Fast', full: 'Accurate', heavy: 'Best' };
+let autoTier = 'full', fastSecs = 0, slowSecs = 0, switchingUntil = 0;
+function autoBody(bodyMs) {
+  if ($('model').value !== 'auto' || !bodyMs || performance.now() < switchingUntil) return;
+  const i = TIERS.indexOf(autoTier);
+  // Upgrade when there's room: a heavier model costs about 2-3x more.
+  fastSecs = bodyMs < (autoTier === 'lite' ? 12 : 16) ? fastSecs + 1 : 0;
+  slowSecs = bodyMs > 35 ? slowSecs + 1 : 0;
+  let next = null;
+  if (fastSecs >= 3 && i < TIERS.length - 1) next = TIERS[i + 1];
+  if (slowSecs >= 2 && i > 0) next = TIERS[i - 1];
+  if (!next) return;
+  fastSecs = slowSecs = 0; switchingUntil = performance.now() + 6000;
+  const from = autoTier; autoTier = next;
+  loadPose(next).then(() => { delete banks.pose; status(`Body model: ${TIER_NAME[next]} (auto, ${TIERS.indexOf(next) > TIERS.indexOf(from) ? 'your laptop has room' : 'your laptop was struggling'}).`); })
+    .catch(() => { autoTier = from; });
+}
 const cost = { pose: 0, face: 0, hands: 0, n: 0, nf: 0, nh: 0 };
 async function recoverTracking() {
   if (recovering) return; recovering = true;
@@ -526,13 +545,9 @@ function loop() {
     const cp = cost.n ? cost.pose / cost.n : 0, cf = cost.nf ? cost.face / cost.nf : 0, ch = cost.nh ? cost.hands / cost.nh : 0;
     const full = cp + ($('faceOn').checked ? cf : 0) + (handsNeeded ? ch : 0);
     if (cost.n > 5) { if (!speedMode && full > 45) speedMode = true; else if (speedMode && full < 28) speedMode = false; }
-    // Still slow with the Accurate body model: switch to Fast once, and say so.
-    if (speedMode && cp > 30 && $('model').value !== 'lite' && !autoLite) {
-      autoLite = true; $('model').value = 'lite';
-      loadPose('lite').then(() => { delete banks.pose; status('Your laptop was slow, so I switched the body model to Fast. You can change it back.'); });
-    }
+    autoBody(cp);
     Object.assign(cost, { pose: 0, face: 0, hands: 0, n: 0, nf: 0, nh: 0 });
-    $('perf').innerHTML = `Tracking: <b>${fps.toFixed(0)} fps</b><br>Body ${cp.toFixed(0)} ms · Face ${cf.toFixed(0)} ms · Hands ${handsNeeded ? ch.toFixed(0) + ' ms' : 'off (not needed)'}<br>Speed mode: ${speedMode ? 'on (face and hands take turns)' : 'off'}<br>Runs on: ${delegateUsed}<br>Video: ${video.videoWidth}×${video.videoHeight}` +
+    $('perf').innerHTML = `Tracking: <b>${fps.toFixed(0)} fps</b><br>Body ${cp.toFixed(0)} ms · Face ${cf.toFixed(0)} ms · Hands ${handsNeeded ? ch.toFixed(0) + ' ms' : 'off (not needed)'}<br>Body model: ${$('model').value === 'auto' ? TIER_NAME[autoTier] + ' (auto)' : TIER_NAME[$('model').value]}<br>Speed mode: ${speedMode ? 'on (face and hands take turns)' : 'off'}<br>Runs on: ${delegateUsed}<br>Video: ${video.videoWidth}×${video.videoHeight}` +
       (scan ? `<br>Scan: ${scan.heightCm} cm` + (scan.scale ? `, scale ×${scan.scale.toFixed(2)}` : '') : '<br>No face scan yet');
     frames = 0; msSum = 0; fpsT = now;
   }
@@ -629,7 +644,8 @@ $('lead').oninput = showLead; showLead();
 $('mirrorOn').onchange = e => $('stage').classList.toggle('mirror', e.target.checked);
 $('model').onchange = async e => {
   status('Switching body model...');
-  try { await loadPose(e.target.value); delete banks.pose; status('Body model switched.'); }
+  const v = e.target.value === 'auto' ? autoTier : e.target.value;
+  try { await loadPose(v); delete banks.pose; status(e.target.value === 'auto' ? `Body model: Auto (now ${TIER_NAME[autoTier]}).` : 'Body model switched.'); }
   catch (err) { status('Could not load that model: ' + err.message); }
 };
 
