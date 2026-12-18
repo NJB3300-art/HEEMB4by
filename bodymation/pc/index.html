@@ -38,7 +38,7 @@
 </head>
 <body>
 <header>
-  <h1>Bodymation PC <small>v5</small></h1>
+  <h1>Bodymation PC <small>v6</small></h1>
   <button id="startLocal" class="primary">Use this webcam</button>
   <label>Camera <select id="camera"><option value="">Default</option></select></label>
   <button id="linkPhone">Connect phone camera</button>
@@ -47,7 +47,7 @@
   <label>Body model
     <select id="model"><option value="full" selected>Accurate</option><option value="lite">Fast</option><option value="heavy">Best (slow)</option></select>
   </label>
-  <label>Smoothing <input id="minCutoff" type="range" min="0.1" max="4" step="0.05" value="1.0"> <span id="minCutoffVal"></span></label>
+  <label>Smoothing <input id="minCutoff" type="range" min="0" max="10" step="1" value="6"> <span id="minCutoffVal"></span></label>
   <label>Responsiveness <input id="beta" type="range" min="0" max="1" step="0.01" value="0.3"> <span id="betaVal"></span></label>
   <label><input id="cleanOn" type="checkbox" checked> AI cleanup</label>
   <label>Lag cancel <input id="lead" type="range" min="0" max="80" step="5" value="30"> <span id="leadVal"></span></label>
@@ -100,7 +100,7 @@ window.addEventListener('unhandledrejection', e => { const s = document.getEleme
 // The 3D model loads on its own, so if it ever fails, cameras, phone link and tracking still work.
 let AV = null;
 import('./avatar.js')
-  .then(m => { try { m.initAvatar(document.getElementById('stage')); AV = m; } catch (e) { console.error(e); document.getElementById('status').textContent = '3D model turned off: ' + e.message; } })
+  .then(m => { try { m.initAvatar(document.getElementById('stage')); m.setAvatarMessage(t => { document.getElementById('status').textContent = t; }); AV = m; } catch (e) { console.error(e); document.getElementById('status').textContent = '3D model turned off: ' + e.message; } })
   .catch(e => { document.getElementById('status').textContent = '3D model could not load (' + e.message + '). Tracking still works.'; });
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
 const status = msg => { $('status').textContent = msg; };
@@ -285,7 +285,7 @@ async function listCameras() {
 }
 async function openLocal() {
   const id = $('camera').value;
-  const v = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+  const v = { width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 30 } };   // lighter on the graphics chip
   if (id) v.deviceId = { exact: id };
   try {
     const s = await navigator.mediaDevices.getUserMedia({ video: v, audio: false });
@@ -386,7 +386,15 @@ function showFace(cats) {
 }
 
 // ---------- Main loop: all models on the same frame, then one clean redraw ----------
-let lastTime = -1, frames = 0, fpsT = performance.now(), msSum = 0;
+let lastTime = -1, frames = 0, fpsT = performance.now(), msSum = 0, trackErrors = 0, recovering = false;
+async function recoverTracking() {
+  if (recovering) return; recovering = true;
+  status('Tracking stopped (graphics chip reset). Reloading the tracking models...');
+  try { pose?.close(); face?.close(); hands?.close(); } catch (e) {}
+  pose = face = hands = null;
+  try { await init(); status('Tracking recovered.'); } catch (e) { status('Could not reload tracking: ' + e.message + '. Reload the page.'); }
+  trackErrors = 0; recovering = false;
+}
 let latest = { poseRaw: null, world: null, faceRaw: null, blend: null };
 function loop() {
   requestAnimationFrame(loop);
@@ -398,9 +406,17 @@ function loop() {
     canvas.width = video.videoWidth; canvas.height = video.videoHeight;
   }
   const t = performance.now();
-  const pr = pose.detectForVideo(video, t);
-  const fr = $('faceOn').checked ? face.detectForVideo(video, t) : null;
-  const hr = $('handsOn').checked ? hands.detectForVideo(video, t) : null;
+  let pr, fr, hr;
+  try {
+    pr = pose.detectForVideo(video, t);
+    fr = $('faceOn').checked ? face.detectForVideo(video, t) : null;
+    hr = $('handsOn').checked ? hands.detectForVideo(video, t) : null;
+    trackErrors = 0;
+  } catch (e) {
+    // Usually the graphics chip dropped the tracker. After a few failures, reload the models.
+    if (++trackErrors === 5) recoverTracking();
+    return;
+  }
   msSum += performance.now() - t;
 
   latest.poseRaw = pr.landmarks[0] || null;
@@ -544,8 +560,10 @@ if (scan && scan.heightCm) $('height').value = scan.heightCm;
 showHeight();
 $('height').oninput = showHeight;
 const sliders = () => {
-  params.minCutoff = +$('minCutoff').value; params.beta = +$('beta').value;
-  $('minCutoffVal').textContent = params.minCutoff.toFixed(2);
+  // Higher = smoother (steadier). 0..10 maps to a filter cutoff of 4.0 (light) .. 0.3 (heavy).
+  const sm = +$('minCutoff').value;
+  params.minCutoff = 4.0 * Math.pow(0.3 / 4.0, sm / 10); params.beta = +$('beta').value;
+  $('minCutoffVal').textContent = sm + ' / 10';
   $('betaVal').textContent = params.beta.toFixed(2);
 };
 $('minCutoff').oninput = sliders; $('beta').oninput = sliders; sliders();

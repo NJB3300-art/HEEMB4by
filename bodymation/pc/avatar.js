@@ -18,9 +18,8 @@ export function initAvatar(stage) {
   canvas.id = 'avatar';
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
   stage.appendChild(canvas);
-  renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
-  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  makeRenderer();
+  watchContext();
   scene = new THREE.Scene();
   // Orthographic camera: the frame is 1 unit tall, so screen positions map straight onto the scene.
   camera = new THREE.OrthographicCamera(-0.5, 0.5, 0.5, -0.5, 0.01, 100);
@@ -35,6 +34,35 @@ export function initAvatar(stage) {
   useModel(buildMannequin());
   resize();
   new ResizeObserver(resize).observe(stage);
+}
+
+// Light on the graphics chip: no antialiasing, normal pixel size, and recover if the chip drops the context.
+function makeRenderer() {
+  renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: false, preserveDrawingBuffer: false, powerPreference: 'default' });
+  renderer.setPixelRatio(1);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+}
+let lostAt = 0;
+export let onAvatarMessage = () => {};
+export function setAvatarMessage(fn) { onAvatarMessage = fn; }
+function watchContext() {
+  canvas.addEventListener('webglcontextlost', e => {
+    e.preventDefault();               // ask the browser to give it back
+    lostAt = performance.now();
+    onAvatarMessage('The graphics chip dropped the 3D model. Recovering...');
+    // If it isn't given back soon, start a fresh drawing surface.
+    setTimeout(() => {
+      if (!lostAt) return;
+      const old = canvas;
+      canvas = old.cloneNode(false);
+      old.replaceWith(canvas);
+      try { renderer.dispose(); } catch (err) {}
+      makeRenderer(); watchContext(); resize();
+      lostAt = 0;
+      onAvatarMessage('3D model recovered.');
+    }, 2500);
+  });
+  canvas.addEventListener('webglcontextrestored', () => { lostAt = 0; resize(); onAvatarMessage('3D model recovered.'); });
 }
 
 function resize() {
@@ -61,6 +89,8 @@ function useModel(m) {
   const hips = p('hips'), lS = p('leftUpperArm'), rS = p('rightUpperArm');
   const sh = lS && rS ? lS.clone().add(rS).multiplyScalar(0.5) : (p('neck') || hips.clone().add(new THREE.Vector3(0, 0.45, 0)));
   m.hipsRest = hips.clone();
+  m.shouldersRest = sh.clone();
+  m.shoulderWidth = lS && rS ? Math.max(0.02, lS.distanceTo(rS)) : 0.35;
   m.torso = Math.max(0.05, sh.distanceTo(hips));
   m.shoulderAboveHips = sh.clone().sub(hips);
   m.rest = {};
@@ -245,7 +275,7 @@ function mirrorPose(lms, is3d) {
   for (const [a, b] of SWAP) { const t = out[a]; out[a] = out[b]; out[b] = t; }
   return out;
 }
-const vis = (lms, ids, min = 0.6) => lms && ids.every(i => (lms[i].visibility ?? 1) >= min);
+const vis = (lms, ids, min = 0.6) => lms && ids.every(i => (lms[i].visibility ?? 1) >= min && lms[i].y >= 0 && lms[i].y <= 1 && lms[i].x >= 0 && lms[i].x <= 1);
 
 let placed = false, lastSeen = 0;
 const pos = new THREE.Vector3(), tmp = new THREE.Vector3();
@@ -260,6 +290,7 @@ export function updateAvatar({ pose2d, world, face, blend, hands, mirror, show, 
   if (!renderer) return;
   if (videoW && videoH) setFrameAspect(videoW / videoH);
   const now = performance.now();
+  if (lostAt) return;   // drawing surface is being recovered
   if (!show) { holder.visible = false; renderer.render(scene, camera); return; }
 
   if (pose2d && world) {
@@ -339,28 +370,32 @@ export function updateAvatar({ pose2d, world, face, blend, hands, mirror, show, 
   if (render) renderer.render(scene, camera);
 }
 
-// Scale the model to your torso and stand it where you are on screen.
+// Size the model to you and stand it where you are on screen.
+// Only joints really inside the picture count: when you're close to the camera your hips are below
+// the frame and the tracker only guesses them, so the model is anchored at your shoulders instead.
 function placeOverlay(p2) {
   const A = frameAspect;
   const S = p => new THREE.Vector3((p.x - 0.5) * A, 0.5 - p.y, 0);     // screen point -> scene point
-  const ok = i => (p2[i].visibility ?? 1) >= 0.5;
+  const ok = i => (p2[i].visibility ?? 1) >= 0.65 && p2[i].x >= 0 && p2[i].x <= 1 && p2[i].y >= 0 && p2[i].y <= 1;
   if (!ok(11) || !ok(12)) return;
-  const sh = S(p2[11]).add(S(p2[12])).multiplyScalar(0.5);
-  let torso, hipsAt;
+  const shL = S(p2[11]), shR = S(p2[12]);
+  const sh = shL.clone().add(shR).multiplyScalar(0.5);
+  let targetScale;
   if (ok(23) && ok(24)) {
     const hp = S(p2[23]).add(S(p2[24])).multiplyScalar(0.5);
-    torso = sh.distanceTo(hp);
-    hipsAt = hp;
+    targetScale = sh.distanceTo(hp) / model.torso;          // whole torso in view: most reliable
   } else {
-    torso = S(p2[11]).distanceTo(S(p2[12])) * 1.4;
-    hipsAt = sh.clone().add(new THREE.Vector3(0, -torso, 0));
+    targetScale = shL.distanceTo(shR) / model.shoulderWidth; // upper body only: use shoulder width
   }
-  const targetScale = torso / model.torso;
-  // Where the model's root must go so its hips land on your hips.
-  tmp.copy(model.hipsRest).multiplyScalar(targetScale);
-  const targetPos = hipsAt.clone().sub(tmp);
+  // Put the model's shoulders on your shoulders.
+  tmp.copy(model.shouldersRest).multiplyScalar(targetScale);
+  const targetPos = sh.clone().sub(tmp);
   if (!placed) { scale = targetScale; pos.copy(targetPos); placed = true; }
-  else { scale += (targetScale - scale) * 0.35; pos.lerp(targetPos, 0.45); }
+  else {
+    // Grow quickly, shrink slowly: turning sideways narrows your shoulders but you didn't get smaller.
+    scale += (targetScale - scale) * (targetScale > scale ? 0.3 : 0.06);
+    pos.lerp(targetPos, 0.45);
+  }
   holder.scale.setScalar(scale);
   holder.position.copy(pos);
   holder.visible = true;
