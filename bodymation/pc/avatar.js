@@ -6,7 +6,7 @@ import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import * as Kalidokit from 'kalidokit';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
-import { autoRig } from './autorig.js?v=13';
+import { autoRig } from './autorig.js?v=14';
 
 // ---------------------------------------------------------------- scene
 let renderer, scene, camera, holder, canvas;
