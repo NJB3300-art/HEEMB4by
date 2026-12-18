@@ -38,7 +38,7 @@
 </head>
 <body>
 <header>
-  <h1>Bodymation PC <small>v6</small></h1>
+  <h1>Bodymation PC <small>v7</small></h1>
   <button id="startLocal" class="primary">Use this webcam</button>
   <label>Camera <select id="camera"><option value="">Default</option></select></label>
   <button id="linkPhone">Connect phone camera</button>
@@ -387,6 +387,8 @@ function showFace(cats) {
 
 // ---------- Main loop: all models on the same frame, then one clean redraw ----------
 let lastTime = -1, frames = 0, fpsT = performance.now(), msSum = 0, trackErrors = 0, recovering = false;
+let frameNo = 0, speedMode = false, lastHands = null;
+const cost = { pose: 0, face: 0, hands: 0, n: 0, nf: 0, nh: 0 };
 async function recoverTracking() {
   if (recovering) return; recovering = true;
   status('Tracking stopped (graphics chip reset). Reloading the tracking models...');
@@ -406,11 +408,22 @@ function loop() {
     canvas.width = video.videoWidth; canvas.height = video.videoHeight;
   }
   const t = performance.now();
-  let pr, fr, hr;
+  let pr, fr = null, hr = null;
+  frameNo++;
+  // Speed mode (slow graphics chips): body every frame, face and hands take turns.
+  const doFace = $('faceOn').checked && (!speedMode || frameNo % 2 === 0);
+  const doHands = $('handsOn').checked && (!speedMode || frameNo % 2 === 1);
   try {
+    const t0 = performance.now();
     pr = pose.detectForVideo(video, t);
-    fr = $('faceOn').checked ? face.detectForVideo(video, t) : null;
-    hr = $('handsOn').checked ? hands.detectForVideo(video, t) : null;
+    const t1 = performance.now();
+    if (doFace) fr = face.detectForVideo(video, t);
+    const t2 = performance.now();
+    if (doHands) hr = hands.detectForVideo(video, t);
+    const t3 = performance.now();
+    cost.pose += t1 - t0; cost.n++;
+    if (doFace) { cost.face += t2 - t1; cost.nf++; }
+    if (doHands) { cost.hands += t3 - t2; cost.nh++; }
     trackErrors = 0;
   } catch (e) {
     // Usually the graphics chip dropped the tracker. After a few failures, reload the models.
@@ -421,8 +434,11 @@ function loop() {
 
   latest.poseRaw = pr.landmarks[0] || null;
   latest.world = pr.worldLandmarks[0] || null;
-  latest.faceRaw = fr && fr.faceLandmarks[0] || null;
-  latest.blend = fr && fr.faceBlendshapes[0] ? fr.faceBlendshapes[0].categories : null;
+  // On frames where a tracker took its turn off, keep its last result.
+  if (fr) { latest.faceRaw = fr.faceLandmarks[0] || null; latest.blend = fr.faceBlendshapes[0] ? fr.faceBlendshapes[0].categories : null; }
+  else if (!$('faceOn').checked) { latest.faceRaw = null; latest.blend = null; }
+  if (hr) lastHands = hr; else if (!$('handsOn').checked) lastHands = null;
+  hr = lastHands;
 
   const cleanOn = $('cleanOn').checked;
   const gatedRaw = cleanOn ? glitchGate(latest.poseRaw, t) : latest.poseRaw;
@@ -475,7 +491,12 @@ function loop() {
   const now = performance.now();
   if (now - fpsT > 1000) {
     const fps = frames * 1000 / (now - fpsT);
-    $('perf').innerHTML = `Tracking: <b>${fps.toFixed(0)} fps</b><br>Model time: ${(msSum / frames).toFixed(1)} ms/frame<br>Runs on: ${delegateUsed}<br>Video: ${video.videoWidth}×${video.videoHeight}` +
+    // Full cost of one frame if every tracker ran; switch speed mode on above 45 ms, off below 28 ms.
+    const cp = cost.n ? cost.pose / cost.n : 0, cf = cost.nf ? cost.face / cost.nf : 0, ch = cost.nh ? cost.hands / cost.nh : 0;
+    const full = cp + ($('faceOn').checked ? cf : 0) + ($('handsOn').checked ? ch : 0);
+    if (cost.n > 5) { if (!speedMode && full > 45) speedMode = true; else if (speedMode && full < 28) speedMode = false; }
+    Object.assign(cost, { pose: 0, face: 0, hands: 0, n: 0, nf: 0, nh: 0 });
+    $('perf').innerHTML = `Tracking: <b>${fps.toFixed(0)} fps</b><br>Body ${cp.toFixed(0)} ms · Face ${cf.toFixed(0)} ms · Hands ${ch.toFixed(0)} ms<br>Speed mode: ${speedMode ? 'on (face and hands take turns)' : 'off'}<br>Runs on: ${delegateUsed}<br>Video: ${video.videoWidth}×${video.videoHeight}` +
       (scan ? `<br>Scan: ${scan.heightCm} cm` + (scan.scale ? `, scale ×${scan.scale.toFixed(2)}` : '') : '<br>No face scan yet');
     frames = 0; msSum = 0; fpsT = now;
   }
