@@ -216,6 +216,7 @@ export async function loadModelFile(file) {
     URL.revokeObjectURL(url);
   }
 }
+export const modelUsesFingers = () => !!(model && model.kind === 'vrm');
 export function useMannequin() { useModel(buildMannequin()); }
 
 // ---------------------------------------------------------------- driving the model
@@ -277,7 +278,7 @@ function mirrorPose(lms, is3d) {
 }
 const vis = (lms, ids, min = 0.6) => lms && ids.every(i => (lms[i].visibility ?? 1) >= min && lms[i].y >= 0 && lms[i].y <= 1 && lms[i].x >= 0 && lms[i].x <= 1);
 
-let placed = false, lastSeen = 0;
+let placed = false, lastSeen = 0, glitches = 0;
 const pos = new THREE.Vector3(), tmp = new THREE.Vector3();
 let scale = 1;
 
@@ -380,22 +381,18 @@ function placeOverlay(p2) {
   if (!ok(11) || !ok(12)) return;
   const shL = S(p2[11]), shR = S(p2[12]);
   const sh = shL.clone().add(shR).multiplyScalar(0.5);
-  let targetScale;
-  if (ok(23) && ok(24)) {
-    const hp = S(p2[23]).add(S(p2[24])).multiplyScalar(0.5);
-    targetScale = sh.distanceTo(hp) / model.torso;          // whole torso in view: most reliable
-  } else {
-    targetScale = shL.distanceTo(shR) / model.shoulderWidth; // upper body only: use shoulder width
-  }
+  // One steady measure every frame: your shoulder width (always in view when the model is).
+  const targetScale = shL.distanceTo(shR) / model.shoulderWidth;
+  // A sudden jump in size in one frame is a tracking glitch: ignore it.
+  if (placed && (targetScale > scale * 1.5 || targetScale < scale * 0.6)) { glitches++; if (glitches < 6) return; }
+  glitches = 0;
+  if (!placed) { scale = targetScale; placed = true; }
+  // Size changes slowly (and shrinks slower still: turning sideways narrows your shoulders).
+  else scale += (targetScale - scale) * (targetScale > scale ? 0.12 : 0.04);
   // Put the model's shoulders on your shoulders.
-  tmp.copy(model.shouldersRest).multiplyScalar(targetScale);
+  tmp.copy(model.shouldersRest).multiplyScalar(scale);
   const targetPos = sh.clone().sub(tmp);
-  if (!placed) { scale = targetScale; pos.copy(targetPos); placed = true; }
-  else {
-    // Grow quickly, shrink slowly: turning sideways narrows your shoulders but you didn't get smaller.
-    scale += (targetScale - scale) * (targetScale > scale ? 0.3 : 0.06);
-    pos.lerp(targetPos, 0.45);
-  }
+  if (!holder.visible || pos.lengthSq() === 0) pos.copy(targetPos); else pos.lerp(targetPos, 0.35);
   holder.scale.setScalar(scale);
   holder.position.copy(pos);
   holder.visible = true;
