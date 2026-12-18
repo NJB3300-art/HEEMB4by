@@ -38,7 +38,7 @@
 </head>
 <body>
 <header>
-  <h1>Bodymation PC <small>v9</small></h1>
+  <h1>Bodymation PC <small>v10</small></h1>
   <button id="startLocal" class="primary">Use this webcam</button>
   <label>Camera <select id="camera"><option value="">Default</option></select></label>
   <button id="linkPhone">Connect phone camera</button>
@@ -99,7 +99,7 @@ window.addEventListener('error', e => { const s = document.getElementById('statu
 window.addEventListener('unhandledrejection', e => { const s = document.getElementById('status'); if (s) s.textContent = 'Error: ' + (e.reason && e.reason.message || e.reason); });
 // The 3D model loads on its own, so if it ever fails, cameras, phone link and tracking still work.
 let AV = null;
-import('./avatar.js?v=9')
+import('./avatar.js?v=10')
   .then(m => { try { m.initAvatar(document.getElementById('stage')); m.setAvatarMessage(t => { document.getElementById('status').textContent = t; }); AV = m; } catch (e) { console.error(e); document.getElementById('status').textContent = '3D model turned off: ' + e.message; } })
   .catch(e => { document.getElementById('status').textContent = '3D model could not load (' + e.message + '). Tracking still works.'; });
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');

@@ -6,7 +6,7 @@ import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import * as Kalidokit from 'kalidokit';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
-import { autoRig } from './autorig.js?v=9';
+import { autoRig } from './autorig.js?v=10';
 
 // ---------------------------------------------------------------- scene
 let renderer, scene, camera, holder, canvas;
@@ -380,6 +380,12 @@ function placeOverlay(p2) {
   const ok = i => (p2[i].visibility ?? 1) >= 0.65 && p2[i].x >= 0 && p2[i].x <= 1 && p2[i].y >= 0 && p2[i].y <= 1;
   if (!ok(11) || !ok(12)) return;
   const shL = S(p2[11]), shR = S(p2[12]);
+  // Don't appear for a phantom: before showing, the tracker must be very sure, and the person
+  // must be a real size (shoulders at least 4% of the picture's height apart).
+  if (!holder.visible) {
+    const sure = i => (p2[i].visibility ?? 1) >= 0.9;
+    if (!sure(11) || !sure(12) || !sure(0) || shL.distanceTo(shR) < 0.04) return;
+  }
   const sh = shL.clone().add(shR).multiplyScalar(0.5);
   // One steady measure every frame: your shoulder width (always in view when the model is).
   const targetScale = shL.distanceTo(shR) / model.shoulderWidth;
