@@ -39,7 +39,7 @@
 </head>
 <body>
 <header>
-  <h1>Bodymation PC <small>v11</small></h1>
+  <h1>Bodymation PC <small>v12</small></h1>
   <button id="startLocal" class="primary">Use this webcam</button>
   <label>Camera <select id="camera"><option value="">Default</option></select></label>
   <button id="linkPhone">Connect phone camera</button>
@@ -99,10 +99,33 @@ const $ = id => document.getElementById(id);
 // Show any problem on screen instead of failing silently.
 window.addEventListener('error', e => { const s = document.getElementById('status'); if (s) s.textContent = 'Error: ' + e.message; });
 window.addEventListener('unhandledrejection', e => { const s = document.getElementById('status'); if (s) s.textContent = 'Error: ' + (e.reason && e.reason.message || e.reason); });
+// After a graphics-chip crash Chrome won't give the page a new 3D surface, so save what you were
+// doing and reload. Your webcam restarts by itself and your model comes back (it's remembered).
+// If it keeps crashing (3 times in 2 minutes), stop and explain instead of looping.
+function crashReload() {
+  let log = [];
+  try { log = JSON.parse(sessionStorage.getItem('bm-crashes') || '[]'); } catch (e) {}
+  const now = Date.now();
+  log = log.filter(t => now - t < 120000); log.push(now);
+  sessionStorage.setItem('bm-crashes', JSON.stringify(log));
+  if (log.length >= 3) {
+    document.getElementById('status').textContent = 'Your graphics chip keeps resetting. Close other tabs and apps that use video or 3D, or restart Chrome, then reload this page.';
+    return;
+  }
+  sessionStorage.setItem('bm-resume', JSON.stringify({ webcam: !!(video.srcObject && !phoneActive), camera: document.getElementById('camera').value }));
+  location.reload();
+}
+let phoneActive = false;
 // The 3D model loads on its own, so if it ever fails, cameras, phone link and tracking still work.
 let AV = null;
-import('./avatar.js?v=11')
-  .then(m => { try { m.initAvatar(document.getElementById('stage')); m.setAvatarMessage(t => { document.getElementById('status').textContent = t; }); AV = m; } catch (e) { console.error(e); document.getElementById('status').textContent = '3D model turned off: ' + e.message; } })
+import('./avatar.js?v=12')
+  .then(m => { try {
+      m.initAvatar(document.getElementById('stage'));
+      m.setAvatarMessage(t => { document.getElementById('status').textContent = t; });
+      m.setAvatarFail(crashReload);
+      AV = m;
+      m.restoreModel().then(msg => { if (msg) document.getElementById('status').textContent = 'Brought back your model. ' + msg; });
+    } catch (e) { console.error(e); document.getElementById('status').textContent = '3D model turned off: ' + e.message; } })
   .catch(e => { document.getElementById('status').textContent = '3D model could not load (' + e.message + '). Tracking still works.'; });
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
 const status = msg => { $('status').textContent = msg; };
@@ -296,7 +319,7 @@ async function openLocal() {
     $('mirrorOn').checked = true; $('stage').classList.add('mirror');
   } catch (e) { status('Could not open the camera: ' + e.message); }
 }
-$('startLocal').onclick = openLocal;
+$('startLocal').onclick = () => { phoneActive = false; openLocal(); };
 $('camera').onchange = openLocal;
 
 // Phone link: this page waits for a call; the phone page sends its camera over WebRTC.
@@ -319,7 +342,7 @@ $('linkPhone').onclick = () => {
     setTimeout(() => { if (!got) box.innerHTML = `Your phone reached the PC, but its video could not get through this network. Put both on the same Wi-Fi, turn off any VPN, and try again (code <b>${code}</b>).`; }, 20000);
     call.on('error', e => { box.textContent = 'Phone link error: ' + (e.type || e.message); });
     call.on('stream', s => {
-      got = true;
+      got = true; phoneActive = true;
       useStream(s, 'phone');
       box.innerHTML = `Phone connected (code <b>${code}</b>).`;
       $('mirrorOn').checked = false; $('stage').classList.remove('mirror');
@@ -620,7 +643,18 @@ $('modelFile').onchange = async e => {
 $('mannequin').onclick = () => { if (!AV) return; AV.useMannequin(); $('modelOn').checked = true; status('Using the built-in mannequin.'); };
 $('turnModel').onclick = () => { if (AV) status(AV.turnModelAround()); };
 
-init().then(() => requestAnimationFrame(loop)).catch(e => status('Could not load tracking: ' + e.message));
+init().then(async () => {
+  requestAnimationFrame(loop);
+  let resume = null;
+  try { resume = JSON.parse(sessionStorage.getItem('bm-resume') || 'null'); } catch (e) {}
+  sessionStorage.removeItem('bm-resume');
+  if (resume && resume.webcam) {
+    await listCameras();
+    if (resume.camera) $('camera').value = resume.camera;
+    await openLocal();
+    status('Recovered from a graphics-chip reset and restarted your webcam.');
+  }
+}).catch(e => status('Could not load tracking: ' + e.message));
 </script>
 </body>
 </html>

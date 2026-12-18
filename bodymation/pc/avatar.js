@@ -6,7 +6,7 @@ import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import * as Kalidokit from 'kalidokit';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
-import { autoRig } from './autorig.js?v=11';
+import { autoRig } from './autorig.js?v=12';
 
 // ---------------------------------------------------------------- scene
 let renderer, scene, camera, holder, canvas;
@@ -44,23 +44,17 @@ function makeRenderer() {
 }
 let lostAt = 0;
 export let onAvatarMessage = () => {};
+let onAvatarFail = () => location.reload();
+export function setAvatarFail(fn) { onAvatarFail = fn; }
 export function setAvatarMessage(fn) { onAvatarMessage = fn; }
 function watchContext() {
   canvas.addEventListener('webglcontextlost', e => {
     e.preventDefault();               // ask the browser to give it back
     lostAt = performance.now();
     onAvatarMessage('The graphics chip dropped the 3D model. Recovering...');
-    // If it isn't given back soon, start a fresh drawing surface.
-    setTimeout(() => {
-      if (!lostAt) return;
-      const old = canvas;
-      canvas = old.cloneNode(false);
-      old.replaceWith(canvas);
-      try { renderer.dispose(); } catch (err) {}
-      makeRenderer(); watchContext(); resize();
-      lostAt = 0;
-      onAvatarMessage('3D model recovered.');
-    }, 2500);
+    // Chrome usually won't give a crashed page a new 3D surface, but a reload gets one.
+    // If it isn't given back within 2 seconds, ask the page to save its state and reload.
+    setTimeout(() => { if (lostAt) onAvatarFail(); }, 2000);
   });
   canvas.addEventListener('webglcontextrestored', () => { lostAt = 0; resize(); onAvatarMessage('3D model recovered.'); });
 }
@@ -182,7 +176,32 @@ export function turnModelAround() {
   useRigged(lastSource, !lastTurned);
   return 'Model turned around.';
 }
-export async function loadModelFile(file) {
+// Remember the last model in this browser (IndexedDB), so a reload or a crash brings it back.
+function db() {
+  return new Promise((ok, no) => {
+    const r = indexedDB.open('bodymation', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('models');
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  });
+}
+async function saveModel(file) {
+  try { const d = await db(); const buf = await file.arrayBuffer();
+    await new Promise((ok, no) => { const t = d.transaction('models', 'readwrite'); t.objectStore('models').put({ name: file.name, buf }, 'last'); t.oncomplete = ok; t.onerror = () => no(t.error); });
+  } catch (e) {}
+}
+export async function forgetModel() {
+  try { const d = await db(); await new Promise(ok => { const t = d.transaction('models', 'readwrite'); t.objectStore('models').delete('last'); t.oncomplete = ok; t.onerror = ok; }); } catch (e) {}
+}
+export async function restoreModel() {
+  try {
+    const d = await db();
+    const rec = await new Promise(ok => { const t = d.transaction('models').objectStore('models').get('last'); t.onsuccess = () => ok(t.result); t.onerror = () => ok(null); });
+    if (!rec) return null;
+    return await loadModelFile(new File([rec.buf], rec.name), { remember: false });
+  } catch (e) { return null; }
+}
+export async function loadModelFile(file, { remember = true } = {}) {
+  if (remember) saveModel(file);
   const url = URL.createObjectURL(file);
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   try {
@@ -217,7 +236,7 @@ export async function loadModelFile(file) {
   }
 }
 export const modelUsesFingers = () => !!(model && model.kind === 'vrm');
-export function useMannequin() { useModel(buildMannequin()); }
+export function useMannequin() { forgetModel(); useModel(buildMannequin()); }
 
 // ---------------------------------------------------------------- driving the model
 const ALL_BONES = ['hips', 'spine', 'chest', 'neck', 'head',
