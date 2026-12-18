@@ -6,7 +6,7 @@ import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import * as Kalidokit from 'kalidokit';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
-import { autoRig } from './autorig.js?v=16';
+import { autoRig } from './autorig.js?v=17';
 
 // ---------------------------------------------------------------- scene
 let renderer, scene, camera, holder, canvas;
@@ -89,6 +89,11 @@ function useModel(m) {
   m.shoulderAboveHips = sh.clone().sub(hips);
   m.rest = {};
   for (const n of ALL_BONES) { const b = m.bone(n); if (b) m.rest[n] = b.quaternion.clone(); }
+  // Head size and centre, for when only your face is in view.
+  const box = new THREE.Box3().setFromObject(m.root);
+  const neckP = p('neck') || p('head') || sh;
+  m.headHeight = Math.max(0.05, box.max.y - neckP.y);
+  m.headCenterRest = neckP.clone().add(new THREE.Vector3(0, m.headHeight * 0.55, 0));
   m.restWorld = {};
   for (const n of ALL_BONES) { const b = m.bone(n); if (b) m.restWorld[n] = b.getWorldQuaternion(new THREE.Quaternion()); }
   placed = false;
@@ -359,11 +364,38 @@ function frameFrom(xAxis, up) {
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
 }
 
+function headFrame(faceLm, mirror, now) {
+  if (!faceLm || faceLm.length <= 454) return null;
+  const A = frameAspect;
+  const F = i => {
+    if (!facePtFilters[i]) facePtFilters[i] = [new OneEuro(0.6, 0.6), new OneEuro(0.6, 0.6), new OneEuro(0.6, 0.6)];
+    const f = facePtFilters[i], p = faceLm[i];
+    return new THREE.Vector3(f[0].f((mirror ? 1 - p.x : p.x) * A, now), -f[1].f(p.y, now), -f[2].f(p.z * A, now));
+  };
+  const cheekA = F(454), cheekB = F(234);
+  const side = mirror ? cheekB.clone().sub(cheekA) : cheekA.clone().sub(cheekB);
+  return frameFrom(side, F(10).sub(F(152)));
+}
+// Only the face is visible: turn the head (within neck limits), keep the body upright, arms relaxed.
+function driveHeadOnly(faceLm, mirror, now) {
+  const body = new THREE.Quaternion();
+  face3('hips', body, 0.2); face3('spine', body, 0.2); face3('chest', body, 0.2);
+  for (const [b, d] of [['leftUpperArm', [0.25, -1, 0]], ['leftLowerArm', [0.1, -1, 0]], ['rightUpperArm', [-0.25, -1, 0]], ['rightLowerArm', [-0.1, -1, 0]],
+                        ['leftUpperLeg', [0, -1, 0]], ['leftLowerLeg', [0, -1, 0]], ['rightUpperLeg', [0, -1, 0]], ['rightLowerLeg', [0, -1, 0]]])
+    aim(b, new THREE.Vector3(...d), 0.12);
+  let h = headFrame(faceLm, mirror, now);
+  if (!h) return;
+  const ang = 2 * Math.acos(Math.min(1, Math.abs(h.w)));
+  if (ang > 1.22) h = new THREE.Quaternion().slerp(h, 1.22 / ang);
+  face3('neck', new THREE.Quaternion().slerp(h, 0.5), 0.6);
+  face3('head', h, 0.6);
+}
+
 function driveFromPoints(pts, raw, world, faceLm, mirror, now) {
   if (!model || !pts || !raw) return;
   const A = frameAspect;
   const inFrame = i => raw[i] && pts[i] && (raw[i].visibility ?? 1) >= 0.6 && raw[i].x >= 0 && raw[i].x <= 1 && raw[i].y >= 0 && raw[i].y <= 1;
-  if (!inFrame(11) || !inFrame(12)) return;
+  if (!inFrame(11) || !inFrame(12)) { driveHeadOnly(faceLm, mirror, now); return; }
   // Screen position (as you see it) in picture-height units, plus depth from the tracker's 3D estimate.
   const shW3 = Math.hypot(world[11].x - world[12].x, world[11].y - world[12].y, world[11].z - world[12].z) || 0.35;
   const sx = i => (mirror ? 1 - pts[i].x : pts[i].x) * A, sy = i => pts[i].y;
@@ -404,18 +436,7 @@ function driveFromPoints(pts, raw, world, faceLm, mirror, now) {
   limb('rightLowerLeg', R.kn, R.an, down);
 
   // Head: from the face (forehead-chin for up, cheek to cheek for sideways), kept within what a neck can do.
-  let headF = null;
-  if (faceLm && faceLm.length > 454) {
-    const F = i => {
-      if (!facePtFilters[i]) facePtFilters[i] = [new OneEuro(0.6, 0.6), new OneEuro(0.6, 0.6), new OneEuro(0.6, 0.6)];
-      const f = facePtFilters[i], p = faceLm[i];
-      return new THREE.Vector3(f[0].f((mirror ? 1 - p.x : p.x) * A, now), -f[1].f(p.y, now), -f[2].f(p.z * A, now));
-    };
-    // 234 and 454 are the cheek edges; on screen the model's left cheek is the one on the right.
-    const cheekA = F(454), cheekB = F(234);
-    const side = mirror ? cheekB.clone().sub(cheekA) : cheekA.clone().sub(cheekB);
-    headF = frameFrom(side, F(10).sub(F(152)));
-  }
+  let headF = headFrame(faceLm, mirror, now);
   if (headF && chestF) {
     // Never further than 70 degrees from the chest: that's where a "broken neck" starts.
     const rel = chestF.clone().invert().multiply(headF);
@@ -461,7 +482,7 @@ export function updateAvatar({ pose2d, poseSmooth, world, face, blend, hands, mi
     // Drive the model straight from the same smoothed points the tracking lines use:
     // each bone points along the line between the two joints it connects.
     driveFromPoints(poseSmooth || pose2d, pose2d, world, face, mirror, now);
-    placeOverlay(disp);
+    placeOverlay(disp, face, mirror);
   } else if (now - lastSeen > 1500) {
     holder.visible = false;
   }
@@ -501,11 +522,11 @@ export function updateAvatar({ pose2d, poseSmooth, world, face, blend, hands, mi
 // Size the model to you and stand it where you are on screen.
 // Only joints really inside the picture count: when you're close to the camera your hips are below
 // the frame and the tracker only guesses them, so the model is anchored at your shoulders instead.
-function placeOverlay(p2) {
+function placeOverlay(p2, faceLm, mirror) {
   const A = frameAspect;
   const S = p => new THREE.Vector3((p.x - 0.5) * A, 0.5 - p.y, 0);     // screen point -> scene point
   const ok = i => (p2[i].visibility ?? 1) >= 0.65 && p2[i].x >= 0 && p2[i].x <= 1 && p2[i].y >= 0 && p2[i].y <= 1;
-  if (!ok(11) || !ok(12)) return;
+  if (!ok(11) || !ok(12)) { if (faceLm) placeByFace(faceLm, mirror); return; }
   const shL = S(p2[11]), shR = S(p2[12]);
   // Don't appear for a phantom: before showing, the tracker must be very sure, and the person
   // must be a real size (shoulders at least 4% of the picture's height apart).
@@ -527,6 +548,27 @@ function placeOverlay(p2) {
   // Put the model's shoulders on your shoulders.
   tmp.copy(model.shouldersRest).multiplyScalar(scale);
   const targetPos = sh.clone().sub(tmp);
+  pos.set(placeF.x.f(targetPos.x, now), placeF.y.f(targetPos.y, now), 0);
+  holder.scale.setScalar(scale);
+  holder.position.copy(pos);
+  holder.visible = true;
+}
+
+// Only your face is in view (sitting close to the camera): size the model's head to your face
+// and put it on your face. Forehead-to-chin is about 0.6 of a head's height.
+function placeByFace(faceLm, mirror) {
+  if (!faceLm || faceLm.length < 153) return;
+  const A = frameAspect;
+  const S = p => new THREE.Vector3(((mirror ? 1 - p.x : p.x) - 0.5) * A, 0.5 - p.y, 0);
+  const top = S(faceLm[10]), chin = S(faceLm[152]);
+  const faceH = top.distanceTo(chin);
+  if (faceH < 0.03) return;
+  const now = performance.now();
+  scale = placeF.s.f(faceH / (0.6 * model.headHeight), now);
+  placed = true;
+  const centre = top.clone().add(chin).multiplyScalar(0.5);
+  tmp.copy(model.headCenterRest).multiplyScalar(scale);
+  const targetPos = centre.sub(tmp);
   pos.set(placeF.x.f(targetPos.x, now), placeF.y.f(targetPos.y, now), 0);
   holder.scale.setScalar(scale);
   holder.position.copy(pos);
