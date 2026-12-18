@@ -4,6 +4,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import * as Kalidokit from 'kalidokit';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { autoRig } from './autorig.js';
 
 // ---------------------------------------------------------------- scene
 let renderer, scene, camera, holder, canvas;
@@ -136,43 +139,49 @@ function buildMannequin() {
 }
 
 // ---------------------------------------------------------------- loading your own model
-const MIXAMO = {
-  hips: 'Hips', spine: 'Spine', chest: 'Spine1', upperChest: 'Spine2', neck: 'Neck', head: 'Head',
-  leftUpperArm: 'LeftArm', leftLowerArm: 'LeftForeArm', leftHand: 'LeftHand',
-  rightUpperArm: 'RightArm', rightLowerArm: 'RightForeArm', rightHand: 'RightHand',
-  leftUpperLeg: 'LeftUpLeg', leftLowerLeg: 'LeftLeg', leftFoot: 'LeftFoot',
-  rightUpperLeg: 'RightUpLeg', rightLowerLeg: 'RightLeg', rightFoot: 'RightFoot'
-};
+// Any model: VRM files keep their own rig; everything else (GLB, GLTF, FBX, OBJ, with or without bones)
+// gets an automatic skeleton fitted to its shape.
+let lastSource = null, lastTurned = false;
+function useRigged(source, turnAround) {
+  const r = autoRig(source, { turnAround, autoFace: turnAround === undefined });
+  lastSource = source; lastTurned = r.turned;
+  useModel({ kind: 'rigged', root: r.root, bone: n => r.bones[n] || null, setExpr: () => {}, fix: r.fix, flip: false });
+}
+export function turnModelAround() {
+  if (!lastSource) return 'Only auto-rigged models can be turned.';
+  useRigged(lastSource, !lastTurned);
+  return 'Model turned around.';
+}
 export async function loadModelFile(file) {
   const url = URL.createObjectURL(file);
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
   try {
-    const loader = new GLTFLoader();
-    loader.register(p => new VRMLoaderPlugin(p));
-    const gltf = await loader.loadAsync(url);
-    const vrm = gltf.userData.vrm;
-    if (vrm) {
-      VRMUtils.removeUnnecessaryVertices(gltf.scene);
-      VRMUtils.rotateVRM0(vrm);        // older VRM 0.x models face the other way; turn them to match
-      vrm.scene.traverse(o => { o.frustumCulled = false; });
-      useModel({
-        kind: 'vrm', vrm, root: vrm.scene,
-        bone: n => vrm.humanoid.getNormalizedBoneNode(n),
-        setExpr: (n, v) => { if (vrm.expressionManager) vrm.expressionManager.setValue(n, v); },
-        flip: false
-      });
-      return `Loaded VRM model (${vrm.meta?.metaVersion === '0' ? 'VRM 0.x' : 'VRM 1.0'}).`;
+    let source;
+    if (ext === 'fbx') source = await new FBXLoader().loadAsync(url);
+    else if (ext === 'obj') source = await new OBJLoader().loadAsync(url);
+    else {
+      const loader = new GLTFLoader();
+      loader.register(p => new VRMLoaderPlugin(p));
+      const gltf = await loader.loadAsync(url);
+      const vrm = gltf.userData.vrm;
+      if (vrm) {
+        VRMUtils.removeUnnecessaryVertices(gltf.scene);
+        VRMUtils.rotateVRM0(vrm);        // older VRM 0.x models face the other way; turn them to match
+        vrm.scene.traverse(o => { o.frustumCulled = false; });
+        lastSource = null;
+        useModel({
+          kind: 'vrm', vrm, root: vrm.scene,
+          bone: n => vrm.humanoid.getNormalizedBoneNode(n),
+          setExpr: (n, v) => { if (vrm.expressionManager) vrm.expressionManager.setValue(n, v); },
+          flip: false
+        });
+        return `Loaded VRM model (${vrm.meta?.metaVersion === '0' ? 'VRM 0.x' : 'VRM 1.0'}) with its own skeleton and face.`;
+      }
+      source = gltf.scene;
     }
-    // Plain GLB: look for a Mixamo-style skeleton.
-    const found = {};
-    gltf.scene.traverse(o => {
-      if (!o.isBone && o.type !== 'Bone') return;
-      const short = o.name.replace(/^mixamorig[:_]?/i, '');
-      for (const [k, v] of Object.entries(MIXAMO)) if (short === v) found[k] = o;
-    });
-    if (!found.hips || !found.leftUpperArm) throw new Error('no humanoid skeleton found. Use a VRM file, or a GLB with a Mixamo skeleton.');
-    gltf.scene.traverse(o => { o.frustumCulled = false; });
-    useModel({ kind: 'glb', root: gltf.scene, bone: n => found[n] || null, setExpr: () => {}, flip: false });
-    return 'Loaded GLB model (experimental: Mixamo skeletons only, no face).';
+    useRigged(source);
+    return `Loaded ${file.name} and fitted a skeleton to it` + (lastTurned ? ' (turned it to face you).' : '.') +
+      ' If it faces the wrong way, press "Turn model around".';
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -183,6 +192,11 @@ export function useMannequin() { useModel(buildMannequin()); }
 const ALL_BONES = ['hips', 'spine', 'chest', 'neck', 'head',
   'leftUpperArm', 'leftLowerArm', 'leftHand', 'rightUpperArm', 'rightLowerArm', 'rightHand',
   'leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot'];
+const PARENT_OF = { spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck',
+  leftUpperArm: 'chest', leftLowerArm: 'leftUpperArm', leftHand: 'leftLowerArm',
+  rightUpperArm: 'chest', rightLowerArm: 'rightUpperArm', rightHand: 'rightLowerArm',
+  leftUpperLeg: 'hips', leftLowerLeg: 'leftUpperLeg', leftFoot: 'leftLowerLeg',
+  rightUpperLeg: 'hips', rightLowerLeg: 'rightUpperLeg', rightFoot: 'rightLowerLeg' };
 const FINGERS = ['Thumb', 'Index', 'Middle', 'Ring', 'Little'];
 const SEGS = ['Proximal', 'Intermediate', 'Distal'];
 // Kalidokit uses VRM 0.x names for the thumb; VRM 1.0 renamed them one step down.
@@ -205,8 +219,17 @@ const MAX_STEP = 0.5;
 function turn(name, target, lerp = 0.55) {
   const b = model && model.bone(name);
   if (!b || !target) return;
-  const rest = model.rest[name] || new THREE.Quaternion();
-  const goal = rest.clone().multiply(target);
+  let goal;
+  if (model.fix) {
+    // Auto-rigged: its bones point the way the model was made (arms out, down or anywhere between),
+    // so convert from the standard T-pose rotation: parentFix * target * ownFix^-1.
+    const fp = model.fix[PARENT_OF[name]], fs = model.fix[name];
+    goal = (fp ? fp.clone() : new THREE.Quaternion()).multiply(target);
+    if (fs) goal.multiply(fs.clone().invert());
+  } else {
+    const rest = model.rest[name] || new THREE.Quaternion();
+    goal = rest.clone().multiply(target);
+  }
   const angle = b.quaternion.angleTo(goal);
   if (angle < 1e-5) return;
   const step = Math.min(angle * lerp, MAX_STEP);

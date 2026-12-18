@@ -38,7 +38,7 @@
 </head>
 <body>
 <header>
-  <h1>Bodymation PC <small>v3</small></h1>
+  <h1>Bodymation PC <small>v4</small></h1>
   <button id="startLocal" class="primary">Use this webcam</button>
   <label>Camera <select id="camera"><option value="">Default</option></select></label>
   <button id="linkPhone">Connect phone camera</button>
@@ -52,8 +52,9 @@
   <label><input id="cleanOn" type="checkbox" checked> AI cleanup</label>
   <label>Lag cancel <input id="lead" type="range" min="0" max="80" step="5" value="30"> <span id="leadVal"></span></label>
   <label><input id="modelOn" type="checkbox" checked> 3D model</label>
-  <label class="file">Load model (.vrm / .glb) <input id="modelFile" type="file" accept=".vrm,.glb,.gltf"></label>
+  <label class="file">Load model (.vrm .glb .fbx .obj) <input id="modelFile" type="file" accept=".vrm,.glb,.gltf,.fbx,.obj"></label>
   <button id="mannequin">Use mannequin</button>
+  <button id="turnModel">Turn model around</button>
   <label><input id="linesOn" type="checkbox"> Show tracking lines</label>
   <label><input id="faceOn" type="checkbox" checked> Face</label>
   <label><input id="meshOn" type="checkbox" checked> Full face mesh</label>
@@ -83,7 +84,6 @@
 } }</script>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script type="module">
-import { initAvatar, updateAvatar, loadModelFile, useMannequin } from './avatar.js';
 import { FilesetResolver, PoseLandmarker, FaceLandmarker, HandLandmarker }
   from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 
@@ -94,6 +94,14 @@ const FACE_URL = `${MODELS}/face_landmarker/face_landmarker/float16/1/face_landm
 const HAND_URL = `${MODELS}/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`;
 
 const $ = id => document.getElementById(id);
+// Show any problem on screen instead of failing silently.
+window.addEventListener('error', e => { const s = document.getElementById('status'); if (s) s.textContent = 'Error: ' + e.message; });
+window.addEventListener('unhandledrejection', e => { const s = document.getElementById('status'); if (s) s.textContent = 'Error: ' + (e.reason && e.reason.message || e.reason); });
+// The 3D model loads on its own, so if it ever fails, cameras, phone link and tracking still work.
+let AV = null;
+import('./avatar.js')
+  .then(m => { try { m.initAvatar(document.getElementById('stage')); AV = m; } catch (e) { console.error(e); document.getElementById('status').textContent = '3D model turned off: ' + e.message; } })
+  .catch(e => { document.getElementById('status').textContent = '3D model could not load (' + e.message + '). Tracking still works.'; });
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
 const status = msg => { $('status').textContent = msg; };
 
@@ -422,7 +430,7 @@ function loop() {
       handsForModel.push({ lm, side: dl < dr ? 'left' : 'right' });
     }
   }
-  updateAvatar({
+  if (AV) AV.updateAvatar({
     pose2d: gatedRaw, world: latest.world, face: latest.faceRaw,
     blend: latest.blend ? faceValues(latest.blend) : null, hands: handsForModel,
     mirror: $('mirrorOn').checked, show: modelOn, videoW: video.videoWidth, videoH: video.videoHeight
@@ -545,14 +553,15 @@ $('model').onchange = async e => {
   catch (err) { status('Could not load that model: ' + err.message); }
 };
 
-initAvatar($('stage'));
 $('modelFile').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
-  status('Loading ' + f.name + '...');
-  try { status(await loadModelFile(f)); $('modelOn').checked = true; }
+  if (!AV) { status('The 3D part is not ready.'); return; }
+  status('Loading ' + f.name + ' and fitting a skeleton...');
+  try { status(await AV.loadModelFile(f)); $('modelOn').checked = true; }
   catch (err) { status('Could not load that model: ' + err.message); }
 };
-$('mannequin').onclick = () => { useMannequin(); $('modelOn').checked = true; status('Using the built-in mannequin.'); };
+$('mannequin').onclick = () => { if (!AV) return; AV.useMannequin(); $('modelOn').checked = true; status('Using the built-in mannequin.'); };
+$('turnModel').onclick = () => { if (AV) status(AV.turnModelAround()); };
 
 init().then(() => requestAnimationFrame(loop)).catch(e => status('Could not load tracking: ' + e.message));
 </script>
