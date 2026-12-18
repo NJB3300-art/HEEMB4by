@@ -246,8 +246,8 @@ const relaxQ = n => new THREE.Quaternion().setFromEuler(RELAX[n] || new THREE.Eu
 const toQ = r => new THREE.Quaternion().setFromEuler(new THREE.Euler(-r.x, r.y, -r.z, 'XYZ'));
 
 // Turn a bone towards a target, never faster than maxStep radians a frame, so a glitch can't snap it.
-const MAX_STEP = 0.5;
-function turn(name, target, lerp = 0.55) {
+const MAX_STEP = 1.2;   // about 70 degrees per update: a real fast move gets through, a 180-degree glitch flip does not
+function turn(name, target, lerp = 0.9) {
   const b = model && model.bone(name);
   if (!b || !target) return;
   let goal;
@@ -320,7 +320,7 @@ export function updateAvatar({ pose2d, world, face, blend, hands, mirror, show, 
         const r = rig[k];
         // Only follow a limb the tracker can clearly see; otherwise ease it to a relaxed pose.
         const ok = r && vis(s2, ids);
-        turn(bone, ok ? toQ(r) : relaxQ(bone), ok ? 0.55 : 0.12);
+        turn(bone, ok ? toQ(r) : relaxQ(bone), ok ? 0.9 : 0.12);
       }
     }
     placeOverlay(disp);
@@ -392,7 +392,7 @@ function placeOverlay(p2) {
   // Put the model's shoulders on your shoulders.
   tmp.copy(model.shouldersRest).multiplyScalar(scale);
   const targetPos = sh.clone().sub(tmp);
-  if (!holder.visible || pos.lengthSq() === 0) pos.copy(targetPos); else pos.lerp(targetPos, 0.35);
+  if (!holder.visible || pos.lengthSq() === 0) pos.copy(targetPos); else pos.lerp(targetPos, 0.7);
   holder.scale.setScalar(scale);
   holder.position.copy(pos);
   holder.visible = true;
