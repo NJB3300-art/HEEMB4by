@@ -6,7 +6,6 @@ const L = 40, R = 958;                       // left and right edge of the conte
 const words = (e) => (!e ? '' : e.nodeType === 3 ? e.data : e.nodeType === 1 && e.tagName !== 'svg' && !e.classList.contains('short') ? [...e.childNodes].map(words).join(' ') : '');
 const text = (e) => words(e).replace(/\s+/g, ' ').trim();
 const fire = (e, type) => e.dispatchEvent(new Event(type, { bubbles: true }));
-const MOUSE_ONLY = new Set(['Move', 'Turn', 'Size', 'Aim']);  // on-screen handles: in VR you use your hands
 
 export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
   let items = [], height = 0, dirty = true, roots = [], n = 0, pen = null;
@@ -66,7 +65,7 @@ export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
     if (tag === 'P') {
       let t = text(e);
       if (!t || /^Shortcuts|hold Shift|^Move around the 3D scene/.test(t)) return;
-      if (/^Drag the handles/.test(t)) t = 'Hold a grip to move and turn it. Hold both grips to resize it.';
+      if (/^Drag the handles/.test(t)) t = 'Point at a handle, hold the trigger and drag. Or hold a grip to move and turn it, both grips to resize it.';
       const lines = wrap(t, 27, R - L);
       block({ kind: 'note', lines }, lines.length * 34);
       return;
@@ -106,7 +105,13 @@ export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
     }
     if (tag === 'CANVAS') { block({ kind: 'image', img: e }, 170); return; }
     if (tag === 'BUTTON') {
-      if (MOUSE_ONLY.has(text(e))) return;
+      const pic = e.querySelector('canvas,img,.pthumb'); // frames and projects: a small picture with its name
+      if (pic) {
+        const wide = !!e.closest('.pgrid'), im = pic.tagName === 'DIV' ? null : pic;
+        if (im?.tagName === 'IMG' && !im.complete) im.addEventListener('load', () => { dirty = true; }, { once: true });
+        inline({ kind: 'brush', el: e, img: im, iw: im?.naturalWidth, ih: im?.naturalHeight, t: text(e), on: pressedNow(e) || e.classList.contains('cur') }, wide ? 380 : 210, wide ? 250 : 160);
+        return;
+      }
       if (e.classList.contains('sw')) { inline({ kind: 'swatch', el: e, color: e.style.background, on: pressedNow(e) }, 64, 64); return; }
       const it = button(e); inline(it, widthOf(it), 68); return;
     }
@@ -208,6 +213,7 @@ export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
   /** Changes whenever the panel needs painting again. */
   function stamp() {
     let v = '';
+    for (const r of roots) if (r.tagName === 'INPUT') v += r.value;
     for (const r of roots) for (const f of r.querySelectorAll('input.cw-hex, input[type=text], input:not([type])')) v += f.value;
     for (const r of roots) for (const f of r.querySelectorAll('video')) v += Math.floor(f.currentTime * 15);
     return `${key}|${dirty}|${scroll.get(key) || 0}|${v}`;

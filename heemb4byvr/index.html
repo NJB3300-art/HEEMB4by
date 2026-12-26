@@ -881,9 +881,22 @@ body.bg-off .lock-btn[aria-pressed="true"] { color: #fff !important; background:
 .zoom-ctl button { min-width: 34px; font-weight: 800; }
 .zoom-ctl #zoomFit { min-width: 64px; font-variant-numeric: tabular-nums; }
 .canvas-box.zoomed #draw { cursor: crosshair; }
+  .vr-cover { position: fixed; inset: 0; z-index: 48; display: grid; place-content: center; justify-items: center; gap: 22px; padding: 24px; text-align: center; cursor: pointer; color: #0a3d66; background: linear-gradient(#bfe6ff, #eaf8ff 45%, #c9f0a4); }
+  .vr-cover[hidden] { display: none; }
+  .vr-cover h1 { margin: 0; font-size: 44px; }
+  .vr-cover p { margin: 0; font-size: 20px; }
+  #vrGo { font: inherit; font-size: 40px; font-weight: 700; padding: 34px 90px; border-radius: 60px; border: 2px solid #fff; color: #123d07; cursor: pointer; background: linear-gradient(#f4ffe0, #bff07f 48%, #83d63c 52%, #b2f075); box-shadow: 0 12px 34px rgba(20,90,40,0.35); }
+  #vrGo:disabled { opacity: 0.6; }
+  #vrFlat { font: inherit; font-size: 16px; min-height: 44px; margin-top: 12px; padding: 8px 18px; border: 0; background: none; color: #0a4d86; text-decoration: underline; cursor: pointer; }
 </style>
 </head>
 <body>
+<div id="vrCover" class="vr-cover" hidden>
+  <h1>Heemb4by VR</h1>
+  <button type="button" id="vrGo" disabled>Loading…</button>
+  <p>Press anywhere to step into your scene</p>
+  <button type="button" id="vrFlat">Use the flat version instead</button>
+</div>
 <div class="app" id="app">
   <header class="top glass">
     <div class="logo"><i class="orb" aria-hidden="true"></i><span>Heemb4by</span></div>

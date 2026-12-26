@@ -977,6 +977,10 @@ function pickModelAt(e) {
   const r = glc.getBoundingClientRect();
   const v = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(v, camera);
+  pickWithRay((c) => showCamMenu(c, e.clientX, e.clientY));
+}
+/** Picks the first thing the raycaster meets: drawing, model, light or camera. */
+function pickWithRay(onCam) {
   const f = curFrame();
   const art = new Map([...(f ? f.sheets : []), ...mediaSheets.values()].filter((s) => s.mesh && s.mesh.visible && !isLocked(s.layerId)).map((s) => [s.mesh, s]));
   const targets = [...models.filter((m) => m.visible).map((m) => m.root), ...sceneCams.filter((c) => c.obj.visible).map((c) => c.obj), ...lights.filter((L) => L.icon.visible).map((L) => L.icon), ...art.keys()];
@@ -1003,7 +1007,7 @@ function pickModelAt(e) {
   if (hit.userData.camBody) {
     const c = sceneCams.find((cc) => { let f = false; cc.obj.traverse((o) => { if (o === hit) f = true; }); return f; });
     selectCam(c || null);
-    if (c) showCamMenu(c, e.clientX, e.clientY);
+    if (c) onCam(c);
     return;
   }
   const m = models.find((mm) => { let found = false; mm.root.traverse((o) => { if (o === hit) found = true; }); return found; });
@@ -3169,9 +3173,10 @@ function exportDialog() {
 /* While you're in VR the headset owns the screen, so pictures for export are painted off to the side.
    Everything is put back straight away, so the headset view never notices. */
 let sideRT = null, sideExport = false;
-function renderSideFrame(ctx, i) {
-  const { W, H } = proj, f = proj.frames[i], xr = renderer.xr.enabled, target = renderer.getRenderTarget();
-  const was = { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov, bg: scene.background, grid: grid.visible, gz: gizmo.visible, things: vr.things.map((o) => o.visible), auto: renderer.shadowMap.autoUpdate };
+/** One picture of frame i from the view v, W×H. Gives raw pixels, bottom row first. */
+function sideShot(W, H, v, i) {
+  const xr = renderer.xr.enabled, target = renderer.getRenderTarget();
+  const was = { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov, aspect: camera.aspect, bg: scene.background, grid: grid.visible, gz: gizmo.visible, things: vr.things.map((o) => o.visible), auto: renderer.shadowMap.autoUpdate };
   if (!sideRT || sideRT.width !== W || sideRT.height !== H) {
     sideRT?.dispose();
     sideRT = new THREE.WebGLRenderTarget(W, H, { samples: 4, colorSpace: THREE.LinearSRGBColorSpace });
@@ -3179,9 +3184,10 @@ function renderSideFrame(ctx, i) {
     renderer.setRenderTarget(sideRT);
     sideRT.texture.colorSpace = THREE.SRGBColorSpace;
   }
+  const px = new Uint8Array(W * H * 4);
   try {
     renderer.xr.enabled = false;
-    camera.position.fromArray(f.cam.p); camera.quaternion.fromArray(f.cam.q); camera.fov = f.cam.fov;
+    camera.position.fromArray(v.p); camera.quaternion.fromArray(v.q); camera.fov = v.fov; camera.aspect = W / H;
     if (camera.view?.enabled) camera.clearViewOffset();
     camera.updateProjectionMatrix();
     grid.visible = gizmo.visible = false; camsVisible(false);
@@ -3191,19 +3197,36 @@ function renderSideFrame(ctx, i) {
     renderer.shadowMap.autoUpdate = true;
     renderer.setRenderTarget(sideRT);
     renderer.render(scene, camera);
-    const px = new Uint8Array(W * H * 4), img = ctx.createImageData(W, H);
     renderer.readRenderTargetPixels(sideRT, 0, 0, W, H, px);
-    for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); // it comes out upside down
-    for (let k = 3; k < img.data.length; k += 4) img.data[k] = 255;
-    ctx.putImageData(img, 0, 0);
   } finally {
     renderer.setRenderTarget(target); renderer.xr.enabled = xr; renderer.shadowMap.autoUpdate = was.auto; renderer.shadowMap.needsUpdate = true;
-    camera.position.copy(was.p); camera.quaternion.copy(was.q); camera.fov = was.fov; camera.updateProjectionMatrix();
+    camera.position.copy(was.p); camera.quaternion.copy(was.q); camera.fov = was.fov; camera.aspect = was.aspect; camera.updateProjectionMatrix();
     if (zoom.s > 1) applyZoom();
     scene.background = was.bg; grid.visible = was.grid; gizmo.visible = was.gz;
     vr.things.forEach((o, k) => { o.visible = was.things[k]; });
     setModelTimes(proj.current); syncSheets(); camsVisible(!playing);
   }
+  return px;
+}
+function sideImage(ctx, W, H, v, i) {
+  const px = sideShot(W, H, v, i), img = ctx.createImageData(W, H);
+  for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); // it comes out upside down
+  for (let k = 3; k < img.data.length; k += 4) img.data[k] = 255;
+  ctx.putImageData(img, 0, 0);
+}
+const renderSideFrame = (ctx, i) => sideImage(ctx, proj.W, proj.H, proj.frames[i].cam, i);
+let sideThumbAt = 0;
+/** Keeps the little frame pictures fresh while you're in VR, one at a time. */
+function sideThumb() {
+  const now = performance.now();
+  if (sideExport || playing || stroke || now - sideThumbAt < 500) return false;
+  const i = proj.frames.findIndex((f) => f.thumb && f.thumbDirty);
+  if (i < 0) return false;
+  sideThumbAt = now;
+  const t = proj.frames[i].thumb;
+  sideImage(t.getContext('2d'), t.width, t.height, proj.frames[i].cam, i);
+  proj.frames[i].thumbDirty = false;
+  return true;
 }
 function renderExportFrame(ctx, i) {
   if (sideExport) { renderSideFrame(ctx, i); return; }
@@ -4030,6 +4053,7 @@ $('projName').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.ke
 /* =================================================================== files in VR
    My files: everything you import is kept on this device, so it can be placed again from inside VR.
    My exports: what you record in VR is kept too, until you delete it. */
+const projHead = h('h3', {}, 'Project');
 const filesPane = h('div', { class: 'sect' });
 const shelfList = async (k) => (await kvGet(k)) || [];
 let shelfBusy = Promise.resolve();
@@ -4114,6 +4138,17 @@ async function offerExports() {
 
 /* =================================================================== VR (see vr.js) */
 
+/** A one-press change to what's picked, saved and undone just like dragging a handle. */
+function changePicked(fn) {
+  const o = gizmo.object;
+  if (!o) return;
+  gizmo.dispatchEvent({ type: 'dragging-changed', value: true }); gizmo.dispatchEvent({ type: 'mouseDown' });
+  fn(o); o.updateMatrixWorld(true);
+  gizmo.dispatchEvent({ type: 'objectChange' });
+  gizmo.dispatchEvent({ type: 'mouseUp' }); gizmo.dispatchEvent({ type: 'dragging-changed', value: false });
+}
+let vrPage = 'quick', gizmoWas = [], startReady;
+const started = new Promise((res) => { startReady = res; });
 let vrTab = 'Brush', inkCount = 0; // inkCount goes up whenever a drawing may have changed
 const vr = createVR({
   renderer, scene, proj, brush, PALETTE, previewCanvas, makeCamBody, store, recall, setTool, setColor,
@@ -4165,9 +4200,32 @@ const vr = createVR({
   shotMatrix: (d) => xfMatrix(sheetXf({ anchor: { ...captureCam(), aspect: proj.W / proj.H, dist: d } })),
   filmFrom: (p, q) => { camera.position.copy(p); camera.quaternion.copy(q); syncControllersFromCamera(); updateFrameCamera(); },
   // the normal app's own panels, shown on the VR menu
-  openPage: (p) => { if (p === 'Files') renderFilesPane(); showTab(['Brush', 'Layers', 'Scene'].includes(p) ? p : 'Layers'); }, // Brush is slow to redraw, so it's only open when you look at it
-  pageEls: (p) => (p === 'Files' ? [filesPane] : p === 'Time' ? [document.querySelector('.tbar'), $('addFrameBtn'), $('updateCamBtn')] : [$('pane' + p)]),
+  openPage: (p) => { vrPage = p; if (p === 'Files') renderFilesPane(); showTab(['Brush', 'Layers', 'Scene'].includes(p) ? p : 'Layers'); }, // Brush is slow to redraw, so it's only open when you look at it
+  pageEls: (p) => (p === 'Files' ? [projHead, $('projName'), $('projectsBtn'), $('newBtn'), $('acctBtn'), filesPane] : p === 'Time' ? [document.querySelector('.tbar'), $('addFrameBtn'), $('updateCamBtn'), strip] : [$('pane' + p)]),
   dialog: () => (scrim.classList.contains('open') ? dlg : null),
+  // Select tool: pick by pointing, then move, turn and size with the same handles as the normal app
+  gizmo,
+  picked: () => {
+    if (tool !== 'camera' || !gizmo.object) return null;
+    if (selectedArt) { const l = proj.layers[layerIndex(selectedArt.layerId || selectedArt.sheets[0].layerId)]; return { name: selectedArt.layerId ? l?.name || 'layer' : `drawing on ${l?.name || 'layer'}`, resize: true, page: 'Layers' }; }
+    return { name: (selectedModel || selectedCam || selectedLight)?.name || 'this', resize: !!selectedModel, page: 'Scene' };
+  },
+  pickRay: (o, d) => { raycaster.set(o, d); pickWithRay(() => openPanel('Scene')); },
+  pickSheet: (s) => selectArt([s]),
+  isFlat: (o) => o === artPivot,
+  unpick: () => { selectCam(null); selectModel(null); selectLight(null); if (selectedArt) selectArt(null); },
+  setMode: (m) => { gizmo.setMode(m); if (activeTab === 'Layers') renderLayersPane(); if (activeTab === 'Scene') renderScenePane(); },
+  scalePicked: (k) => changePicked((o) => o.scale.multiplyScalar(k)),
+  spinPicked: (deg) => (selectedArt ? artSpinBy(-deg) : changePicked((o) => o.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(deg)))),
+  pickRayColor: (o, d) => {
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), d);
+    const px = sideShot(5, 5, { p: o.toArray(), q: q.toArray(), fov: 0.3 }, proj.current);
+    setColor('#' + [48, 49, 50].map((k) => px[k].toString(16).padStart(2, '0')).join(''));
+    setTool('brush');
+    toast('Picked ' + brush.color);
+  },
+  whenReady: () => started,
+  projKey: () => `${proj.id}:${proj.W}x${proj.H}`,
   // whatever is picked (model, light, camera, drawing) can be held with the grips
   grabTarget: () => (tool === 'camera' && gizmo.object) || null,
   canResize: (o) => o === artPivot || o === selectedModel?.root,
@@ -4205,10 +4263,29 @@ const vr = createVR({
   strokeEnd: () => endStroke(), fill: floodFill,
   strokeOpacity: () => (stroke ? proj.layers[layerIndex(stroke.layerId)]?.opacity ?? 1 : null),
   composite: renderDisplay,
-  advance: () => { if (playing) advancePlay(); gizmo.visible = false; syncHoppedCam(); syncSheets(); },
-  before: () => { if (playing) stopPlay(); closeDlg(); dropArt(); if (tool === 'camera' || tool === 'picker') setTool('brush'); stopOrbitGlide(); vrTab = activeTab; },
-  after: () => { if (box.firstChild !== glc) box.prepend(glc); if (playing) stopPlay(); showTab(vrTab); applyEnv(timeAt(proj.current)); layoutBox(); setTool(tool); markAllThumbs(); goTo(proj.current); rebuildStrip(); saveSoon(); offerExports(); },
+  advance: () => { if (playing) advancePlay(); gizmo.visible = !playing && tool === 'camera' && !!gizmo.object; syncHoppedCam(); syncSheets(); if (vrPage === 'Time' && sideThumb()) vr.repaint(); },
+  before: () => { vrCover.hidden = true; if (playing) stopPlay(); closeDlg(); dropArt(); if (tool === 'camera' || tool === 'picker') setTool('brush'); stopOrbitGlide(); vrTab = activeTab; gizmoWas = []; gizmo.traverse((o) => { if (o.renderOrder === Infinity) { gizmoWas.push(o); o.renderOrder = 870; } }); gizmo.size = 0.55; }, // handles stay behind the menu
+  after: () => { showCover(); for (const o of gizmoWas) o.renderOrder = Infinity; gizmo.size = 1; gizmo.camera = camera; if (box.firstChild !== glc) box.prepend(glc); if (playing) stopPlay(); showTab(vrTab); applyEnv(timeAt(proj.current)); layoutBox(); setTool(tool); markAllThumbs(); goTo(proj.current); rebuildStrip(); saveSoon(); offerExports(); },
 });
+/* On a headset this page is just a door: one press anywhere and you're in VR.
+   (Browsers don't let a page start VR with no press at all, but it's tried first in case yours does.) */
+const vrCover = $('vrCover'), vrGo = $('vrGo');
+let flatView = false;
+async function goVR() {
+  await started;
+  try { await vr.enter(); } catch (e) { console.warn('VR', e); vrGo.textContent = 'Press again to enter VR'; }
+}
+async function showCover() { if (!flatView && await vr.supported()) vrCover.hidden = false; }
+$('vrFlat').addEventListener('click', (e) => { e.stopPropagation(); flatView = true; vrCover.hidden = true; });
+vrCover.addEventListener('click', goVR);
+(async () => {
+  if (!(await vr.supported())) return;
+  vrCover.hidden = false;
+  await started;
+  vrGo.disabled = false; vrGo.textContent = 'Enter VR';
+  vrGo.focus({ preventScroll: true });
+  vr.enter().catch(() => { /* needs the press */ });
+})();
 $('vrBtn').addEventListener('click', async () => {
   if (exporting) { toast('Wait for the export to finish first'); return; }
   try {
@@ -4266,4 +4343,5 @@ function startUI() {
   if (!db) $('saveStatus').textContent = 'Saving is off in this browser';
   else if (restored) $('saveStatus').textContent = 'Restored your last project';
   frameLoop();
+  startReady();
 })();
