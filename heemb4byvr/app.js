@@ -3955,6 +3955,7 @@ $('projName').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.ke
 
 /* =================================================================== VR (see vr.js) */
 
+let vrTab = 'Brush';
 const vr = createVR({
   renderer, scene, proj, brush, PALETTE, previewCanvas, makeCamBody, store, recall, setTool, setColor,
   lockDist: 6,
@@ -3979,14 +3980,50 @@ const vr = createVR({
   shotView: () => ({ p: camera.position, q: camera.quaternion, fov: camera.fov }),
   shotMatrix: (d) => xfMatrix(sheetXf({ anchor: { ...captureCam(), aspect: proj.W / proj.H, dist: d } })),
   filmFrom: (p, q) => { camera.position.copy(p); camera.quaternion.copy(q); syncControllersFromCamera(); updateFrameCamera(); },
+  // the normal app's own panels, shown on the VR menu
+  openPage: (p) => showTab(['Brush', 'Layers', 'Scene'].includes(p) ? p : 'Layers'), // Brush is slow to redraw, so it's only open when you look at it
+  pageEls: (p) => (p === 'Time' ? [document.querySelector('.tbar'), $('addFrameBtn'), $('updateCamBtn')] : [$('pane' + p)]),
+  dialog: () => (scrim.classList.contains('open') ? dlg : null),
+  // whatever is picked (model, light, camera, drawing) can be held with the grips
+  grabTarget: () => (tool === 'camera' && gizmo.object) || null,
+  canResize: (o) => o === artPivot || o === selectedModel?.root,
+  grabStart: () => { gizmo.dispatchEvent({ type: 'dragging-changed', value: true }); gizmo.dispatchEvent({ type: 'mouseDown' }); },
+  grabMove: () => gizmo.dispatchEvent({ type: 'objectChange' }),
+  grabEnd: () => { gizmo.dispatchEvent({ type: 'mouseUp' }); gizmo.dispatchEvent({ type: 'dragging-changed', value: false }); },
+  walkSpeed: () => fly.speed * 0.65,
+  skyParts: () => [sky, stars, moonDisc, clouds],
+  skyStamp: () => JSON.stringify(proj.env) + (proj.env.lapse ? timeAt(proj.current) : ''),
+  sceneMoves: () => proj.env.lapse || models.some((m) => m.mixer && m.animate),
+  // scene cameras: the same ones as Hop in camera / Add camera in the normal app
+  camLabel: () => ({ inside: !!hopped, name: hopped?.name || '', count: sceneCams.length }),
+  nextCam: () => sceneCams[(sceneCams.indexOf(hopped || lastHopped) + 1) % sceneCams.length],
+  hopIn: (c, p, q) => {
+    c = c || (sceneCams.includes(lastHopped) ? lastHopped : null) || sceneCams[0] || addSceneCam({ p: p.toArray(), q: q.toArray(), fov: camera.fov });
+    if (hopped && hopped !== c) hopOut();
+    const t = tool;
+    hopIn(c); setTool(t); saveSoon();
+    toast(`Inside ${c.name}. "Film from my eyes" moves it.`);
+  },
+  hopOut: () => { const n = hopped?.name; hopOut(); toast(`Out of ${n}`); },
+  addCam: (p, q) => { const c = addSceneCam({ p: p.toArray(), q: q.toArray(), fov: camera.fov }); if (!hopped) lastHopped = c; saveSoon(); toast(`${c.name} placed where you're standing`); },
+  camAt: (o, d) => {
+    let best = null;
+    for (const c of sceneCams) {
+      if (!c.obj.visible) continue;
+      const v = c.obj.position.clone().sub(o), dist = v.dot(d);
+      if (dist > 0.2 && (!best || dist < best.dist) && v.lengthSq() - dist * dist < Math.max(0.28, dist * 0.03) ** 2) best = { cam: c, dist };
+    }
+    return best;
+  },
+  showCams: (head, r) => { for (const c of sceneCams) { c.obj.visible = !playing && c !== hopped && c.obj.position.distanceTo(head) > r; c.helper.visible = c.obj.visible && conesOn; } },
   strokeStart: (s, pt, p, t) => startStroke(curFrame(), s, pt, p, t, ruler.line),
   strokeMove: (pt, p, t) => { if (stroke) strokeTo({ ...pt, p, t }); },
   strokeEnd: () => endStroke(), fill: floodFill,
   strokeOpacity: () => (stroke ? proj.layers[layerIndex(stroke.layerId)]?.opacity ?? 1 : null),
   composite: renderDisplay,
   advance: () => { if (playing) advancePlay(); gizmo.visible = false; syncHoppedCam(); syncSheets(); },
-  before: () => { if (playing) stopPlay(); closeDlg(); dropArt(); if (tool === 'camera' || tool === 'picker') setTool('brush'); stopOrbitGlide(); clouds.material.uniforms.uDetail.value = 3; },
-  after: () => { if (box.firstChild !== glc) box.prepend(glc); if (playing) stopPlay(); clouds.material.uniforms.uDetail.value = 6; applyEnv(timeAt(proj.current)); layoutBox(); setTool(tool); markAllThumbs(); goTo(proj.current); rebuildStrip(); saveSoon(); },
+  before: () => { if (playing) stopPlay(); closeDlg(); dropArt(); if (tool === 'camera' || tool === 'picker') setTool('brush'); stopOrbitGlide(); vrTab = activeTab; },
+  after: () => { if (box.firstChild !== glc) box.prepend(glc); if (playing) stopPlay(); showTab(vrTab); applyEnv(timeAt(proj.current)); layoutBox(); setTool(tool); markAllThumbs(); goTo(proj.current); rebuildStrip(); saveSoon(); },
 });
 $('vrBtn').addEventListener('click', async () => {
   try {
