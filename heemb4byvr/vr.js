@@ -4,6 +4,7 @@
 // on the timeline, in the project file and in exported videos (and the other way round).
 import * as THREE from 'three';
 import { createPanel } from './vrpanel.js';
+import { createJoints, holdBone } from './poser.js';
 
 const MW = 1024, MH = 1576;       // menu picture, in pixels
 const MENU_W = 0.36;              // menu width, in metres
@@ -23,6 +24,8 @@ export function createVR(app) {
   let turnV = 0;                                      // how fast you're turning right now
   const walkV = new THREE.Vector3(); let riseV = 0;
   let boardM = new THREE.Matrix4();                   // where the board is when the frame has no drawing yet
+  const joints = createJoints(), held = new Map();    // bones being held: controller -> what to do as it moves
+  let boneMode = app.recall('vrBones', 'pull');
   let gripPress = null, sizing = null, gizDrag = null, world = null, projKey = '';     // handle being dragged, world being held
   let drawingWith = null, pressing = null, grab = null, snapReady = true, oldShadowAuto = true, skyRound = null;
   const btnWas = new Map();
@@ -52,15 +55,17 @@ export function createVR(app) {
       if (drawingWith === c) finishStroke();
       if (pressing?.c === c) pressing = null;
       if (gizDrag === c) dropHandle();
+      dropBone(c);
       release(c);
     });
     c.addEventListener('selectstart', () => press(c));
     c.addEventListener('select', () => { // buttons on the panels work when you let go, which is when browsers allow files, keyboard and downloads
       letGo(c);
     });
-    c.addEventListener('selectend', () => { if (drawingWith === c) finishStroke(); if (gizDrag === c) dropHandle(); if (pressing?.c === c) liftPress(); });
+    c.addEventListener('selectend', () => { if (held.has(c)) { dropBone(c); return; } if (drawingWith === c) finishStroke(); if (gizDrag === c) dropHandle(); if (pressing?.c === c) liftPress(); });
     c.addEventListener('squeezestart', () => take(c));
     c.addEventListener('squeezeend', () => {
+      if (held.has(c)) { dropBone(c); return; }
       if (gripPress === c) { gripPress = null; letGo(c); if (pressing?.c === c) liftPress(); return; }
       if (gizDrag === c) dropHandle();
       release(c);
@@ -179,7 +184,7 @@ export function createVR(app) {
     const dialog = app.dialog();
     if (dialog) panel.show('dialog', [dialog]); else if (page !== 'quick') panel.show(page, app.pageEls(page));
     const l = activeLayer(), t = app.tool(), msg = performance.now() < noteUntil ? note : '';
-    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
+    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, !!app.rig(), boneMode, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
     if (key === menuKey) return;
     menuKey = key; hits = [];
     g.clearRect(0, 0, MW, MH);
@@ -226,7 +231,8 @@ export function createVR(app) {
     if (t === 'camera') {
       const mode = (m, label, off) => ({ id: 'g-' + m, label, on: !!got && giz.mode === m, off: !got || off, fn: () => app.setMode(m) });
       row(978, 84, [mode('translate', 'Move'), mode('rotate', 'Turn'), mode('scale', 'Size', !got?.resize), { id: 'g-less', label: 'Smaller', off: !got?.resize, fn: () => app.scalePicked(1 / 1.15) }, { id: 'g-more', label: 'Bigger', off: !got?.resize, fn: () => app.scalePicked(1.15) }]);
-      row(1078, 84, got ? [{ id: 'g-left', label: '⟲ 15°', fn: () => app.spinPicked(15) }, { id: 'g-right', label: '⟳ 15°', fn: () => app.spinPicked(-15) },
+      const bone = (id, label) => ({ id: 'b-' + id, label, px: 29, w: 1.15, on: boneMode === id, fn: () => { boneMode = id; app.store('vrBones', id); vr.toast({ pull: 'Pull a hand or foot and the limb follows', turn: 'Grab a dot and turn your hand', move: 'Grab a dot and slide that bone' }[id]); } });
+      row(1078, 84, app.rig() ? [bone('pull', 'Pull limb'), bone('turn', 'Turn bone'), bone('move', 'Move bone'), { id: 'b-reset', label: 'Reset pose', px: 29, w: 1.15, fn: () => { app.resetPose(); shadowsDue = 3; } }, { id: 'g-all', label: 'More', px: 29, w: 0.8, fn: () => openPage(got.page) }, { id: 'g-done', label: 'Done', px: 29, w: 0.8, fn: () => app.unpick() }] : got ? [{ id: 'g-left', label: '⟲ 15°', fn: () => app.spinPicked(15) }, { id: 'g-right', label: '⟳ 15°', fn: () => app.spinPicked(-15) },
         { id: 'g-all', label: `More for ${got.name}`, w: 2, fn: () => openPage(got.page) }, { id: 'g-done', label: 'Done', fn: () => app.unpick() }] : [{ id: 'g-none', label: 'Point at something and pull the trigger to pick it', off: true }]);
     } else { row(978, 84, [onto('world', 'Draw in the scene', 1.5), onto('surface', 'Flat on surfaces', 1.4), onto('board', 'On a board', 1)]);
     row(1078, 84, drawOn !== 'board' ? [{ id: 'here', label: 'Bring drawing to me', w: 1.5, fn: boardHere }, { id: 'fit', label: 'Fit drawing to shot', w: 1.5, fn: boardToShot }, { id: 'sizeit', label: 'Move / size it', w: 1.2, fn: () => { const s = sheet(); s ? app.pickSheet(s) : vr.toast('Nothing drawn on this layer yet'); } }] : [
@@ -405,7 +411,9 @@ export function createVR(app) {
   function buzz(c, s = 0.3, ms = 15) { try { c.userData.src?.gamepad?.hapticActuators?.[0]?.pulse(s, ms); } catch { /* no rumble */ } }
 
   function press(c) {
-    if (!vr.active || !isPen(c) || drawingWith) return;
+    if (!vr.active || drawingWith || held.has(c)) return;
+    if (!(isPen(c) && aimMenu(c)?.inside) && grabBone(c)) return;
+    if (!isPen(c)) return;
     const m = aimMenu(c);
     if (m?.inside) {
       const hit = hits.findLast((h) => m.x >= h.x && m.x <= h.x + h.w && m.y >= h.y && m.y <= h.y + h.h);
@@ -492,7 +500,8 @@ export function createVR(app) {
 
   /* ---------- grabbing the board: one grip moves and turns it, two grips resize it */
   function take(c) {
-    if (!vr.active || drawingWith || gizDrag) return;
+    if (!vr.active || drawingWith || gizDrag || held.has(c)) return;
+    if (!(isPen(c) && aimMenu(c)?.inside) && grabBone(c)) return;
     if (!world && !grab && isPen(c)) {
       if (aimMenu(c)?.inside) { gripPress = c; press(c); return; }     // the grip presses menu buttons too
       if (app.tool() === 'camera' && !app.playing()) {
@@ -534,6 +543,26 @@ export function createVR(app) {
     } else rig.position.add(A).sub(posOf(a));
     if (app.groundOn()) rig.position.y = Math.max(0, rig.position.y);
     rig.updateMatrixWorld(true);
+  }
+  /* ---------- posing: either hand, trigger or grip, takes hold of the joint it points at */
+  function grabBone(c) {
+    const rig = app.rig();
+    if (!rig || grab || world || gizDrag) return false;
+    const j = joints.aim(...rayOf(c));
+    if (!j) return false;
+    for (const h of held.values()) if (h.i === j.i) return false; // the other hand has it
+    if (!held.size) app.poseStart();
+    held.set(c, { i: j.i, move: holdBone(rig, j.i, boneMode, c.matrixWorld, app.rigRoot()) });
+    buzz(c);
+    return true;
+  }
+  function dropBone(c) {
+    if (!held.delete(c)) return;
+    if (!held.size) { app.poseEnd(); shadowsDue = 3; }
+  }
+  function moveBones(dt) {
+    for (const [c, h] of held) h.move(c.matrixWorld, stick(c).y * dt * 1.5); // the stick pushes it away or pulls it closer
+    shadowsDue = 1;
   }
   function release(c) {
     if (world?.hands.includes(c)) {
@@ -593,14 +622,14 @@ export function createVR(app) {
     const wantWalk = new THREE.Vector3(); let wantTurn = 0, wantRise = 0;
     for (const c of ctrls) {
       if (!c.userData.src) continue;
-      const st = stick(c), pen = c.userData.handed === hand, held = grab?.hands.includes(c) || !!world;
-      if (!pen && !held && (st.x || st.y)) {
+      const st = stick(c), pen = c.userData.handed === hand, busy = grab?.hands.includes(c) || !!world || held.has(c);
+      if (!pen && !busy && (st.x || st.y)) {
         const yaw = new THREE.Euler().setFromQuaternion(headQ, 'YXZ').y;
         wantWalk.set(st.x, 0, st.y).applyAxisAngle(UP, yaw).multiplyScalar(app.walkSpeed() * rig.scale.x);
       }
-      const onMenu = pen && !held && aimMenu(c)?.inside;
+      const onMenu = pen && !busy && aimMenu(c)?.inside;
       if (onMenu) { if (st.y) panel.scrollBy(st.y * dt * 1600); snapReady = false; }
-      if (pen && !held && !onMenu) {
+      if (pen && !busy && !onMenu) {
         if (smoothTurn) {
           // a gentle push turns slowly, a full push turns faster
           const push = Math.max(0, (Math.abs(st.x) - DEAD) / (1 - DEAD));
@@ -613,7 +642,7 @@ export function createVR(app) {
       }
       const b4 = pressed(c, 4), b5 = pressed(c, 5), b3 = pressed(c, 3), b7 = pressed(c, 7);
       if (b7 || (b3 && !pen)) { buzz(c); toggleMenu(); } // the three-lines button, or click the walking stick
-      if (drawingWith) continue;
+      if (drawingWith || held.size) continue;
       if (b4) { buzz(c); pen ? app.undo() : app.step(-1); }
       if (b5) { buzz(c); pen ? app.redo() : app.step(1); }
     }
@@ -711,6 +740,7 @@ export function createVR(app) {
     controls(dt);
     if (world) moveWorld();
     if (grab) moveGrab(dt);
+    if (held.size) moveBones(dt);
     app.advance(dt);
     menu.visible = menuOpen;
     if (menuOpen) placeMenu(dt);
@@ -752,6 +782,19 @@ export function createVR(app) {
       u.ray.scale.z = len / rig.scale.x;
     }
 
+    const bones = app.rig(), hot = new Set([...held.values()].map((h) => h.i));
+    joints.group.visible = !!bones;
+    if (bones) {
+      app.rigRoot().updateMatrixWorld(true);
+      for (const c of ctrls) {
+        if (!c.userData.src || held.has(c) || grab || world || gizDrag || (isPen(c) && aimMenu(c)?.inside)) continue;
+        const j = joints.aim(...rayOf(c));
+        c.userData.ray.visible = true; // the other hand can grab bones too, so it gets a ray
+        if (j) { hot.add(j.i); c.userData.ray.scale.z = j.dist / rig.scale.x; }
+        else if (!isPen(c)) c.userData.ray.scale.z = 3;
+      }
+      joints.update(bones, headP, rig.scale.x, hot);
+    }
     board.visible = !playing;
     paper.visible = edge.visible = drawOn === 'board';
     board.matrix.copy(drawOn === 'board' ? boardMatrix() : onto || boardM); board.matrixWorldNeedsUpdate = true;
@@ -792,8 +835,11 @@ export function createVR(app) {
   vr.supported = supported;
   // some headsets let a page straight into VR (coming from another VR page, or opened as an app)
   navigator.xr?.addEventListener?.('sessiongranted', () => { app.whenReady().then(() => enter().catch(() => {})); });
+  /** Puts your feet on the ground, so you can look a character in the eye. */
+  vr.land = () => { if (!app.groundOn()) return; rig.position.y = 0; rig.updateMatrixWorld(true); headP.y = Math.min(headP.y, 1.6 * rig.scale.x); };
+  vr.holding = () => held.size > 0;
   vr.repaint = () => { panel.touch(); menuKey = ''; };
-  vr.things = [rig, board, menu, shot, skyBox];
+  vr.things = [rig, board, menu, shot, skyBox, joints.group];
   /** A spot in front of you, facing you. */
   vr.inFront = (dist, down = 0) => {
     const y = new THREE.Euler().setFromQuaternion(headQ, 'YXZ').y, q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, y, 0));
@@ -809,7 +855,7 @@ export function createVR(app) {
       placed = false; menuKey = ''; menu.userData.set = false; last = performance.now();
       live.material.map = new THREE.CanvasTexture(app.previewCanvas);
       live.material.map.colorSpace = THREE.SRGBColorSpace; live.material.needsUpdate = true;
-      scene.add(rig, board, menu, shot, skyBox);
+      scene.add(rig, board, menu, shot, skyBox, joints.group);
       menuOpen = true; projKey = ''; plan = strokeM = lastSheet = null; openPage('quick'); skyStamp = ''; frameNo = 0; lastFrame = -1;
       oldShadowAuto = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
       app.gizmo.camera = cam;
@@ -827,6 +873,7 @@ export function createVR(app) {
     session = null;
     if (drawingWith) finishStroke();
     dropHandle(); world = null;
+    for (const c of [...held.keys()]) dropBone(c);
     for (const c of [...(grab?.hands || [])]) release(c);
     pressing = null; btnWas.clear();
     vr.active = false;
@@ -835,7 +882,7 @@ export function createVR(app) {
       renderer.setAnimationLoop(null);
       renderer.xr.enabled = false;
       renderer.shadowMap.autoUpdate = oldShadowAuto;
-      scene.remove(rig, board, menu, shot, skyBox); panel.hide();
+      scene.remove(rig, board, menu, shot, skyBox, joints.group); panel.hide();
       live.material.map?.dispose(); live.material.map = null;
       skyRound?.dispose(); skyRound = null;
       app.after();

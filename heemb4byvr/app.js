@@ -7,6 +7,7 @@ import { Sky } from 'three/addons/objects/Sky.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { colorWheel } from '../colorwheel.js';
 import { createVR } from './vr.js';
+import { findBones, facing, readPose, writePose, mixPose, refreshSkin } from './poser.js';
 import { ACCEPT, MODEL_FORMATS, ext, groupFiles, parseModel, normalize, setRenderer } from '../importers.js';
 import { BRUSHES, BRUSH_BY_ID, CATEGORIES, DEFAULTS as BRUSH_DEFAULTS, EDITABLE, beginStroke, strokePoint, endStroke as finishEngine, preview, clearPreviews, registerBrush, unregisterBrush } from '../brushes.js';
 
@@ -29,7 +30,7 @@ const models = []; // { id, name, kind, files, root, visible, animate, clip, mix
 let selectedModel = null;
 
 function newLayer(name) { return { id: uid(), name, visible: true, opacity: 1 }; }
-function newFrame(cam, camId = null) { return { id: uid(), cam, camId, sheets: [], thumb: null, thumbDirty: true }; }
+function newFrame(cam, camId = null) { return { id: uid(), cam, camId, sheets: [], poses: {}, thumb: null, thumbDirty: true }; } // poses: model id -> how its bones stand from this frame on
 
 /* =================================================================== 3D setup */
 
@@ -383,14 +384,16 @@ async function addModelFromFiles(entry, saved) {
   const m = {
     id: saved?.id || uid(), name: entry.name, kind: 'file', files: entry.files, root, inner,
     visible: saved?.visible ?? true, animate: saved?.animate ?? animations.length > 0,
-    clip: saved?.clip ?? 0, clips: animations, mixer: null,
+    clip: saved?.clip ?? 0, clips: animations, mixer: null, rig: findBones(object), base: null, posed: false,
   };
+  if (m.rig) object.traverse((o) => { if (o.isSkinnedMesh) o.frustumCulled = false; }); // a raised arm shouldn't make the body vanish
   if (saved?.inner) applyTransform(inner, saved.inner);
   if (saved?.transform) applyTransform(root, saved.transform);
   if (animations.length) {
     m.mixer = new THREE.AnimationMixer(object);
     setClip(m, m.clip);
   }
+  if (m.rig) basePose(m);
   root.visible = m.visible;
   scene.add(root);
   models.push(m);
@@ -418,6 +421,7 @@ function setClip(m, i) {
   m.clip = Math.min(i, m.clips.length - 1);
   const a = m.mixer.clipAction(m.clips[m.clip]);
   a.play();
+  m.base = null;
 }
 
 function removeModel(m) {
@@ -446,10 +450,37 @@ function setModelTimes(frameIndex) {
   const t = frameIndex / proj.fps;
   for (const m of models) {
     if (m.mixer) {
+      if (m.posed && m.animate) { setClip(m, m.clip); m.posed = false; } // hand the bones back to the animation
       if (m.animate) m.mixer.setTime(t % Math.max(0.0001, m.clips[m.clip].duration));
       else m.mixer.setTime(0);
     }
+    if (m.rig && !m.animate) {
+      const pose = poseAt(m, frameIndex);
+      if (pose || m.posed) { writePose(m.rig, pose || basePose(m)); refreshSkin(m.root); }
+      else basePose(m);
+      m.posed = !!pose;
+    }
   }
+}
+/** The pose a character holds on a frame: the last one set on it or a frame before it. */
+function poseAt(m, i) {
+  for (let k = Math.min(i, proj.frames.length - 1); k >= 0; k--) if (proj.frames[k].poses?.[m.id]) return proj.frames[k].poses[m.id];
+  return null;
+}
+/** How it stood when it was imported (or at the start of its animation). */
+function basePose(m) {
+  if (!m.base) {
+    if (m.mixer) { setClip(m, m.clip); m.mixer.setTime(0); }
+    m.base = readPose(m.rig);
+  }
+  return m.base;
+}
+/** Remembers how a character stands now as its pose from this frame on. */
+function keepPose(m, label = 'pose') {
+  const f = curFrame(), was = f.poses[m.id] || null, animated = m.animate, now = readPose(m.rig);
+  const put = (pose, anim) => { if (pose) f.poses[m.id] = pose; else delete f.poses[m.id]; m.animate = anim; setModelTimes(proj.current); markAllThumbs(); saveSoon(); if (activeTab === 'Scene') renderScenePane(); };
+  put(now, false);
+  pushUndo(label, () => put(was, animated), () => put(now, false));
 }
 
 /* =================================================================== cameras */
@@ -1756,6 +1787,7 @@ function duplicateFrame() {
   const src = curFrame();
   const f = newFrame({ ...src.cam, p: [...src.cam.p], q: [...src.cam.q] }, src.camId);
   f.sheets = src.sheets.map(cloneSheet);
+  f.poses = { ...src.poses };
   const at = proj.current + 1;
   proj.frames.splice(at, 0, f);
   pushUndo('duplicate', () => { proj.frames.splice(proj.frames.indexOf(f), 1); goTo(at - 1); rebuildStrip(); },
@@ -1768,10 +1800,14 @@ function deleteFrame() {
     toast('A project needs at least one frame');
     return;
   }
-  const i = proj.current, f = curFrame();
+  const i = proj.current, f = curFrame(), next = proj.frames[i + 1];
+  // frames after this one may be holding its poses, so they get passed on
+  const passOn = next ? Object.keys(f.poses).filter((id) => !next.poses[id]) : [];
+  const pass = () => { for (const id of passOn) next.poses[id] = f.poses[id]; };
+  pass();
   proj.frames.splice(i, 1);
-  pushUndo('delete frame', () => { proj.frames.splice(i, 0, f); goTo(i); rebuildStrip(); },
-    () => { proj.frames.splice(proj.frames.indexOf(f), 1); goTo(Math.min(i, proj.frames.length - 1)); rebuildStrip(); });
+  pushUndo('delete frame', () => { for (const id of passOn) delete next.poses[id]; proj.frames.splice(i, 0, f); goTo(i); rebuildStrip(); },
+    () => { pass(); proj.frames.splice(proj.frames.indexOf(f), 1); goTo(Math.min(i, proj.frames.length - 1)); rebuildStrip(); });
   rebuildStrip(); goTo(Math.min(i, proj.frames.length - 1)); saveSoon();
 }
 
@@ -1788,9 +1824,10 @@ function addInbetweens(n) {
   const i = proj.current;
   if (i >= proj.frames.length - 1) { toast('Pick a frame that has a frame after it'); return; }
   const a = proj.frames[i].cam, b = proj.frames[i + 1].cam;
-  const added = [];
+  const added = [], posed = models.filter((m) => m.rig && !m.animate && poseAt(m, i) !== poseAt(m, i + 1)).map((m) => [m.id, poseAt(m, i) || basePose(m), poseAt(m, i + 1)]);
   const tweenCam = proj.frames[i].camId === proj.frames[i + 1].camId ? proj.frames[i].camId : null;
   for (let k = 1; k <= n; k++) added.push(newFrame(lerpCam(a, b, k / (n + 1)), tweenCam));
+  added.forEach((f, k) => { for (const [id, from, to] of posed) f.poses[id] = mixPose(from, to, (k + 1) / (n + 1)); }); // characters move smoothly too
   proj.frames.splice(i + 1, 0, ...added);
   pushUndo('in-betweens', () => { proj.frames.splice(i + 1, n); goTo(i); rebuildStrip(); },
     () => { proj.frames.splice(i + 1, 0, ...added); goTo(i + 1); rebuildStrip(); });
@@ -3219,7 +3256,7 @@ let sideThumbAt = 0;
 /** Keeps the little frame pictures fresh while you're in VR, one at a time. */
 function sideThumb() {
   const now = performance.now();
-  if (sideExport || playing || stroke || now - sideThumbAt < 500) return false;
+  if (sideExport || playing || stroke || vr.holding() || now - sideThumbAt < 500) return false;
   const i = proj.frames.findIndex((f) => f.thumb && f.thumbDirty);
   if (i < 0) return false;
   sideThumbAt = now;
@@ -3402,6 +3439,8 @@ async function saveNow() {
     let entry = list.find((p) => p.id === proj.id);
     if (!entry && list.length >= MAX_PROJECTS) { $('saveStatus').textContent = 'Not saved: 10 projects max'; return; }
     await idb('readwrite', (s) => s.put(data, projKey(proj.id)));
+    // poses live next to the project, so opening it in the regular app can't lose them
+    await kvPut(`poses:${proj.id}`, Object.fromEntries(proj.frames.filter((f) => Object.keys(f.poses).length).map((f) => [f.id, f.poses])));
     let thumb = null;
     try { const t = proj.frames[0]?.thumb; if (t && t.width) thumb = t.toDataURL('image/jpeg', 0.7); } catch { /* no thumbnail */ }
     if (!entry) { entry = { id: proj.id }; list.unshift(entry); }
@@ -3454,6 +3493,8 @@ async function loadSaved(id) {
     }
     proj.frames.push(f);
   }
+  const poses = (await kvGet(`poses:${id}`).catch(() => null)) || {};
+  for (const f of proj.frames) f.poses = poses[f.id] || {};
   for (const md of data.models || []) {
     try {
       if (md.kind === 'sample') addSampleModel(md);
@@ -3604,6 +3645,7 @@ async function deleteProject(id) {
   switching = true;
   try {
     await kvDel(projKey(id));
+    await kvDel(`poses:${id}`);
     list = (await projList()).filter((p) => p.id !== id);
     await kvPut(listKey(), list);
   } finally { switching = false; }
@@ -3805,12 +3847,26 @@ async function importFiles(fileList) {
     try {
       const m = await addModelFromFiles(g);
       shelfAdd('model', g.name, g.files.map((f) => ({ name: f.name, blob: new Blob([f.data]) })));
-      if (vr.active) { const at = vr.inFront(3.5); m.root.position.set(at.p.x, 0, at.p.z); }
+      if (vr.active) {
+        if (m.rig) { // characters come in at a person's height, facing you
+          const size = new THREE.Box3().setFromObject(m.root).getSize(new THREE.Vector3());
+          if (size.y > 0) m.root.scale.setScalar(1.75 / size.y);
+        }
+        const at = vr.inFront(m.rig ? 2.2 : 3.5); m.root.position.set(at.p.x, 0, at.p.z);
+        if (m.rig) { // turn it to face you, whichever way the file had it
+          m.root.updateMatrixWorld(true);
+          const f = facing(m.rig, m.root), me = new THREE.Vector3(0, 0, 1).applyQuaternion(at.q);
+          m.root.rotation.y = Math.atan2(me.x, me.z) - Math.atan2(f.x, f.z);
+          vr.land();
+        }
+      }
       setTool('camera');
       selectModel(m);
       showTab('Scene');
       markAllThumbs();
-      toast(`${g.name} added${m.clips.length ? ` with ${m.clips.length} animation${m.clips.length > 1 ? 's' : ''}` : ''}`);
+      if (vr.active && m.rig) toast(`${g.name} is in front of you. Grab the dots to pose it.`);
+      else if (vr.active && /^(fbx|glb|gltf|dae)$/.test(ext(g.name))) toast(`${g.name} added. It has no bones, so it moves as one piece.`);
+      else toast(`${g.name} added${m.clips.length ? ` with ${m.clips.length} animation${m.clips.length > 1 ? 's' : ''}` : ''}`);
       saveSoon();
     } catch (e) {
       console.error(e);
@@ -4235,7 +4291,20 @@ const vr = createVR({
   walkSpeed: () => fly.speed * 0.65,
   skyParts: () => [sky, stars, moonDisc, clouds],
   skyStamp: () => JSON.stringify(proj.env) + (proj.env.lapse ? timeAt(proj.current) : ''),
-  sceneMoves: () => proj.env.lapse || models.some((m) => m.mixer && m.animate),
+  // posing: the picked character's bones
+  rig: () => (tool === 'camera' && !playing && selectedModel?.rig && selectedModel.visible ? selectedModel.rig : null),
+  rigRoot: () => selectedModel?.root,
+  /** Called when a bone is first grabbed. A built-in animation stops, and the character stays as it looks right now. */
+  poseStart: () => {
+    const m = selectedModel;
+    if (!m.animate) { basePose(m); setModelTimes(proj.current); return; }
+    const now = readPose(m.rig);
+    m.animate = false; basePose(m); writePose(m.rig, now); m.posed = true; m.wasAnimated = true;
+    toast('Its own animation is off now, so your pose stays');
+  },
+  poseEnd: () => { const m = selectedModel; if (!m?.rig) return; if (m.wasAnimated) { m.wasAnimated = false; const now = readPose(m.rig); m.animate = true; writePose(m.rig, now); } keepPose(m); refreshSkin(m.root); },
+  resetPose: () => { const m = selectedModel; if (!m?.rig) return; m.animate = false; writePose(m.rig, basePose(m)); keepPose(m, 'reset pose'); },
+  sceneMoves: () => proj.env.lapse || models.some((m) => m.rig && proj.frames.some((f) => f.poses[m.id])) || models.some((m) => m.mixer && m.animate),
   // scene cameras: the same ones as Hop in camera / Add camera in the normal app
   camLabel: () => ({ inside: !!hopped, name: hopped?.name || '', count: sceneCams.length }),
   nextCam: () => sceneCams[(sceneCams.indexOf(hopped || lastHopped) + 1) % sceneCams.length],
