@@ -1,0 +1,499 @@
+// heemb4by VR – stand inside the 3D scene with a headset and draw on a floating board.
+// The board is the same "sheet" the normal app draws on, so everything made in VR shows up
+// on the timeline, in the project file and in exported videos (and the other way round).
+import * as THREE from 'three';
+
+const MW = 1024, MH = 1290;       // menu picture, in pixels
+const MENU_W = 0.36;              // menu width, in metres
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const DEAD = 0.18;                // thumbstick dead zone
+
+export function createVR(app) {
+  const { renderer, scene, proj, brush } = app;
+  const vr = { active: false, enter, exit, toast: (m) => { note = m; noteUntil = performance.now() + 2600; } };
+
+  let session = null, note = '', noteUntil = 0, placed = false, last = 0, frameNo = 0;
+  let hand = app.recall('vrHand', 'right');           // the hand that draws
+  let whitePaper = app.recall('vrPaper', false);
+  let boardM = new THREE.Matrix4();                   // where the board is when the frame has no drawing yet
+  let drawingWith = null, pressing = null, grab = null, snapReady = true, oldShadowAuto = true, skyRound = null;
+  const btnWas = new Map();
+  const headM = new THREE.Matrix4(), headP = new THREE.Vector3(), headQ = new THREE.Quaternion();
+
+  /* ---------- you: a rig that carries the headset and both controllers.
+     It has its own camera, so the camera that films the animation is never touched. */
+  const rig = new THREE.Group();
+  const cam = new THREE.PerspectiveCamera(70, 1, 0.03, 2000);
+  rig.add(cam);
+  const ctrls = [0, 1].map((i) => {
+    const c = renderer.xr.getController(i);
+    c.userData = { i, handed: 'none', src: null };
+    const ray = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
+      new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.75, toneMapped: false, fog: false }));
+    ray.renderOrder = 950;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.014, 0.12, 16).rotateX(Math.PI / 2).translate(0, 0, 0.05),
+      new THREE.MeshStandardMaterial({ color: '#e9f6ff', roughness: 0.25, metalness: 0.1 }));
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.034, 16).rotateX(-Math.PI / 2).translate(0, 0, -0.027),
+      new THREE.MeshBasicMaterial({ color: '#1d1d24', toneMapped: false }));
+    c.add(ray, body, tip);
+    Object.assign(c.userData, { ray, body, tip });
+    c.addEventListener('connected', (e) => { c.userData.src = e.data; c.userData.handed = e.data.handedness; });
+    c.addEventListener('disconnected', () => {
+      c.userData.src = null;
+      if (drawingWith === c) finishStroke();
+      if (pressing?.c === c) pressing = null;
+      release(c);
+    });
+    c.addEventListener('selectstart', () => press(c));
+    c.addEventListener('selectend', () => { if (drawingWith === c) finishStroke(); if (pressing?.c === c) pressing = null; });
+    c.addEventListener('squeezestart', () => take(c));
+    c.addEventListener('squeezeend', () => release(c));
+    rig.add(c);
+    return c;
+  });
+
+  /* ---------- the board */
+  const board = new THREE.Group();
+  board.matrixAutoUpdate = false;
+  const paper = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false }));
+  paper.renderOrder = 40;
+  const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(([x, y]) => new THREE.Vector3(x, y, 0))),
+    new THREE.LineBasicMaterial({ color: '#39b6ff', toneMapped: false, fog: false }));
+  edge.renderOrder = 41;
+  const live = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false }));
+  live.renderOrder = 800;
+  const ringPts = Array.from({ length: 40 }, (_, i) => new THREE.Vector3(Math.cos((i / 40) * Math.PI * 2), Math.sin((i / 40) * Math.PI * 2), 0));
+  const ring = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ringPts), new THREE.LineBasicMaterial({ color: '#0a6fc2', depthTest: false, transparent: true, toneMapped: false, fog: false }));
+  ring.renderOrder = 810;
+  board.add(paper, edge, live, ring);
+
+  /* ---------- a little camera showing where the shot is filmed from */
+  const shot = app.makeCamBody();
+  shot.scale.setScalar(0.5);
+  const shotLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#ffd23f', toneMapped: false, fog: false }));
+  shot.add(shotLines);
+  let shotFov = 0;
+
+  /* ---------- menu */
+  const mc = document.createElement('canvas'); mc.width = MW; mc.height = MH;
+  const g = mc.getContext('2d');
+  const mtex = new THREE.CanvasTexture(mc); mtex.colorSpace = THREE.SRGBColorSpace; mtex.anisotropy = 4;
+  const menu = new THREE.Mesh(new THREE.PlaneGeometry(MENU_W, MENU_W * MH / MW), new THREE.MeshBasicMaterial({ map: mtex, transparent: true, toneMapped: false, fog: false }));
+  menu.renderOrder = 900;
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.005, 20), new THREE.MeshBasicMaterial({ color: '#0a6fc2', depthTest: false, transparent: true, toneMapped: false, fog: false }));
+  dot.renderOrder = 960;
+  menu.add(dot);
+  let hits = [], hover = null, menuKey = '', hsv = { h: 0, s: 0, v: 0.1, hex: '' };
+
+  const font = (px, w = 600) => { g.font = `${w} ${px}px Hind, "Segoe UI", Roboto, sans-serif`; };
+  function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+  function gel(id, x, y, w, h, label, fn, { on = false, kind = '', off = false, px = 32 } = {}) {
+    const hot = hover === id && !off;
+    const grd = g.createLinearGradient(0, y, 0, y + h);
+    const cols = kind === 'lime' ? ['#f4ffe0', '#bff07f', '#83d63c', '#b2f075'] : on ? ['#bfe8ff', '#4db8f5', '#148bdc', '#5fd0ff'] : ['#ffffff', '#eef8ff', '#cfe9fa', '#eaf7ff'];
+    [0, 0.48, 0.52, 1].forEach((s, i) => grd.addColorStop(s, cols[i]));
+    g.globalAlpha = off ? 0.4 : 1;
+    rr(x, y, w, h, Math.min(h / 2, 34)); g.fillStyle = grd; g.fill();
+    g.lineWidth = hot ? 6 : 2; g.strokeStyle = hot ? '#0a6fc2' : 'rgba(50,130,190,0.65)'; g.stroke();
+    font(px); g.fillStyle = on ? '#ffffff' : kind === 'lime' ? '#123d07' : '#0a3d66'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(label, x + w / 2, y + h / 2 + 2, w - 20);
+    g.globalAlpha = 1;
+    if (!off) hits.push({ id, x, y, w, h, fn });
+  }
+  function row(y, h, items) {
+    const gap = 12, total = items.reduce((a, i) => a + (i.w || 1), 0), room = MW - 80 - gap * (items.length - 1);
+    let x = 40;
+    for (const i of items) { const w = room * (i.w || 1) / total; gel(i.id, x, y, w, h, i.label, i.fn, i); x += w + gap; }
+  }
+  function bar(id, y, label, val, text, set) {
+    font(30); g.fillStyle = '#0a3d66'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(label, 44, y + 22);
+    const x = 190, w = 640;
+    rr(x, y + 12, w, 20, 10); g.fillStyle = 'rgba(10,80,140,0.22)'; g.fill();
+    rr(x, y + 12, Math.max(20, w * val), 20, 10); g.fillStyle = '#1d9be6'; g.fill();
+    g.beginPath(); g.arc(x + w * val, y + 22, hover === id ? 24 : 20, 0, 7); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 4; g.strokeStyle = '#0a6fc2'; g.stroke();
+    g.fillStyle = '#0a3d66'; g.textAlign = 'right'; g.fillText(text, 980, y + 22);
+    hits.push({ id, x: x - 20, y: y - 6, w: w + 40, h: 56, drag: true, fn: (mx) => set(clamp((mx - x) / w, 0, 1)) });
+  }
+  const hexOf = (h, s, v) => {
+    const f = (n) => { const k = (n + h / 60) % 6; return Math.round((v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255).toString(16).padStart(2, '0'); };
+    return '#' + f(5) + f(3) + f(1);
+  };
+  function readHsv() {
+    if (hsv.hex === brush.color) return;
+    const n = parseInt(brush.color.slice(1), 16), r = (n >> 16 & 255) / 255, gg = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+    const v = Math.max(r, gg, b), d = v - Math.min(r, gg, b);
+    let h = hsv.h;
+    if (d > 0) h = 60 * (v === r ? ((gg - b) / d + 6) % 6 : v === gg ? (b - r) / d + 2 : (r - gg) / d + 4);
+    hsv = { h, s: v ? d / v : 0, v, hex: brush.color };
+  }
+  function setHsv(p) { Object.assign(hsv, p); hsv.hex = hexOf(hsv.h, hsv.s, hsv.v); app.setColor(hsv.hex); useInk(); }
+  // picking a color while holding the eraser means "I want to paint again"
+  function useInk() { if (app.tool() === 'eraser') app.setTool('brush'); }
+  const sizeToBar = (s) => Math.sqrt((s - 1) / 199), barToSize = (v) => Math.round(1 + v * v * 199);
+  const activeLayer = () => proj.layers.find((l) => l.id === proj.activeLayer);
+
+  function drawMenu() {
+    readHsv();
+    const l = activeLayer(), t = app.tool(), msg = performance.now() < noteUntil ? note : '';
+    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, hand, hover, msg]);
+    if (key === menuKey) return;
+    menuKey = key; hits = [];
+    g.clearRect(0, 0, MW, MH);
+    const bg = g.createLinearGradient(0, 0, 0, MH);
+    bg.addColorStop(0, 'rgba(240,250,255,0.97)'); bg.addColorStop(0.5, 'rgba(196,230,250,0.97)'); bg.addColorStop(1, 'rgba(222,247,214,0.97)');
+    rr(4, 4, MW - 8, MH - 8, 46); g.fillStyle = bg; g.fill(); g.lineWidth = 5; g.strokeStyle = '#ffffff'; g.stroke();
+    font(42, 700); g.fillStyle = '#0a4d86'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText('HEEMB4by VR', 44, 52);
+    font(34); g.textAlign = 'right'; g.fillText(`Frame ${proj.current + 1} / ${proj.frames.length}`, 980, 52);
+
+    row(90, 78, [['brush', 'Brush'], ['pencil', 'Pencil'], ['marker', 'Marker'], ['airbrush', 'Air'], ['eraser', 'Eraser'], ['fill', 'Fill']]
+      .map(([id, label]) => ({ id: 't-' + id, label, on: t === id, fn: () => app.setTool(id) })));
+
+    // color: shade box, rainbow strip, quick colors
+    const bx = 40, by = 188, bw = 430, bh = 250;
+    g.save(); rr(bx, by, bw, bh, 22); g.clip();
+    g.fillStyle = hexOf(hsv.h, 1, 1); g.fillRect(bx, by, bw, bh);
+    let gr = g.createLinearGradient(bx, 0, bx + bw, 0); gr.addColorStop(0, '#fff'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(bx, by, bw, bh);
+    gr = g.createLinearGradient(0, by, 0, by + bh); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, '#000'); g.fillStyle = gr; g.fillRect(bx, by, bw, bh);
+    g.restore();
+    g.beginPath(); g.arc(bx + hsv.s * bw, by + (1 - hsv.v) * bh, 16, 0, 7); g.lineWidth = 7; g.strokeStyle = '#fff'; g.stroke(); g.lineWidth = 2; g.strokeStyle = '#000'; g.stroke();
+    hits.push({ id: 'sv', x: bx, y: by, w: bw, h: bh, drag: true, fn: (x, y) => setHsv({ s: clamp((x - bx) / bw, 0, 1), v: clamp(1 - (y - by) / bh, 0, 1) }) });
+    const hx = 490, hw = 48;
+    gr = g.createLinearGradient(0, by, 0, by + bh); for (let i = 0; i <= 6; i++) gr.addColorStop(i / 6, `hsl(${i * 60} 100% 50%)`);
+    rr(hx, by, hw, bh, 20); g.fillStyle = gr; g.fill();
+    rr(hx - 5, by + (hsv.h / 360) * bh - 8, hw + 10, 16, 8); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 3; g.strokeStyle = '#0a3d66'; g.stroke();
+    hits.push({ id: 'hue', x: hx - 6, y: by, w: hw + 12, h: bh, drag: true, fn: (x, y) => setHsv({ h: clamp((y - by) / bh, 0, 0.999) * 360, ...(hsv.s < 0.05 || hsv.v < 0.15 ? { s: 0.8, v: 0.95 } : {}) }) });
+    app.PALETTE.forEach((c, i) => {
+      const x = 562 + (i % 4) * 106, y = by + Math.floor(i / 4) * 86, id = 'c' + i;
+      rr(x, y, 94, 74, 20); g.fillStyle = c; g.fill();
+      g.lineWidth = brush.color === c || hover === id ? 7 : 3; g.strokeStyle = brush.color === c ? '#0a6fc2' : hover === id ? '#39b6ff' : 'rgba(255,255,255,0.95)'; g.stroke();
+      hits.push({ id, x, y, w: 94, h: 74, fn: () => { app.setColor(c); useInk(); } });
+    });
+
+    bar('size', 458, 'Size', sizeToBar(app.size()), `${app.size()} px`, (v) => app.setSize(barToSize(v)));
+    bar('opac', 516, 'Opacity', app.opacity(), `${Math.round(app.opacity() * 100)}%`, (v) => app.setOpacity(Math.max(0.05, Math.round(v * 100) / 100)));
+
+    const [canUndo, canRedo] = app.undoState();
+    row(584, 84, [
+      { id: 'undo', label: 'Undo', off: !canUndo, fn: app.undo }, { id: 'redo', label: 'Redo', off: !canRedo, fn: app.redo },
+      { id: 'clear', label: 'Clear board', w: 1.4, fn: app.clear }, { id: 'onion', label: 'Onion skin', w: 1.4, on: app.onion(), fn: app.toggleOnion },
+    ]);
+    row(684, 92, [
+      { id: 'prev', label: '◀', w: 0.7, fn: () => app.step(-1) }, { id: 'play', label: app.playing() ? 'Pause' : 'Play', kind: 'lime', w: 1.2, fn: app.togglePlay }, { id: 'next', label: '▶', w: 0.7, fn: () => app.step(1) },
+      { id: 'add', label: '+ Frame', w: 1.2, kind: 'lime', fn: () => { if (app.playing()) app.togglePlay(); app.addFrame(); } }, { id: 'dup', label: 'Copy frame', w: 1.4, fn: () => { if (app.playing()) app.togglePlay(); app.dupFrame(); } },
+    ]);
+    const li = proj.layers.indexOf(l), pick = (d) => () => app.pickLayer(proj.layers[(li + d + proj.layers.length) % proj.layers.length]);
+    row(792, 84, [
+      { id: 'lp', label: '◀', w: 0.6, off: proj.layers.length < 2, fn: pick(-1) }, { id: 'ln', label: l ? l.name : 'No layer', w: 2.2, fn: pick(1) }, { id: 'lnx', label: '▶', w: 0.6, off: proj.layers.length < 2, fn: pick(1) },
+      { id: 'lv', label: l?.visible ? 'Showing' : 'Hidden', w: 1.2, on: !!l?.visible, fn: () => app.toggleLayer(l) }, { id: 'la', label: '+ Layer', w: 1.2, fn: app.addLayer },
+    ]);
+    row(892, 84, [
+      { id: 'here', label: 'Bring board to me', w: 1.5, fn: boardHere }, { id: 'fit', label: 'Fit board to shot', w: 1.5, fn: boardToShot }, { id: 'paper', label: 'White paper', w: 1.1, on: whitePaper, fn: () => { whitePaper = !whitePaper; app.store('vrPaper', whitePaper); } },
+    ]);
+    row(992, 84, [
+      { id: 'film', label: 'Film from my eyes', w: 1.5, fn: filmHere }, { id: 'big', label: 'Bigger me', fn: () => resize(1.5) }, { id: 'small', label: 'Smaller me', fn: () => resize(1 / 1.5) },
+    ]);
+    row(1092, 84, [
+      { id: 'swap', label: `Drawing hand: ${hand}`, w: 1.6, fn: () => { hand = hand === 'right' ? 'left' : 'right'; app.store('vrHand', hand); } }, { id: 'exit', label: 'Exit VR', fn: exit },
+    ]);
+    font(29, msg ? 700 : 500); g.fillStyle = '#0a4d86'; g.textAlign = 'center';
+    if (msg) g.fillText(msg, MW / 2, 1226, MW - 80);
+    else { g.fillText('Trigger: draw   ·   Grip: move the board, both grips: resize it', MW / 2, 1208, MW - 80); g.fillText('Sticks: walk, turn, up and down   ·   A undo   ·   X / Y frames', MW / 2, 1248, MW - 80); }
+    mtex.needsUpdate = true;
+  }
+
+  /* ---------- board position */
+  function sheet() { return app.sheetOn(proj.activeLayer); }
+  function boardMatrix() {
+    const s = sheet();
+    if (!s) return app.isLocked(proj.activeLayer) ? app.shotMatrix(app.lockDist) : boardM;
+    const m = app.sheetMatrix(s);
+    if (!app.isLocked(s.layerId)) boardM.copy(m); // an empty next frame keeps the board in the same place
+    return m;
+  }
+  function setBoard(m, s = sheet()) {
+    boardM.copy(m);
+    if (s) app.setSheetMatrix(s, m);
+  }
+  function moveBoardTo(m) {
+    if (app.isLocked(proj.activeLayer)) { vr.toast('This layer is locked to the camera'); return; }
+    const s = sheet(), was = s?.xf || null;
+    setBoard(m, s);
+    if (s) app.undoableMove(s, was);
+  }
+  function boardHere() {
+    const k = rig.scale.x, e = new THREE.Euler().setFromQuaternion(headQ, 'YXZ');
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, e.y, 0));
+    const p = headP.clone().add(new THREE.Vector3(0, -0.08, -1.25).multiplyScalar(k).applyQuaternion(q));
+    const hgt = 0.95 * k;
+    moveBoardTo(new THREE.Matrix4().compose(p, q, new THREE.Vector3(hgt * proj.W / proj.H, hgt, 1)));
+  }
+  function boardToShot() { moveBoardTo(app.shotMatrix(1.6 * rig.scale.x)); }
+  function filmHere() { app.filmFrom(headP, headQ); vr.toast('This frame is now filmed from your eyes'); }
+  function resize(k) {
+    const s = clamp(rig.scale.x * k, 0.1, 30); k = s / rig.scale.x;
+    // grow or shrink around the spot on the floor under your head
+    const foot = new THREE.Vector3(headP.x, rig.position.y, headP.z);
+    rig.position.sub(foot).multiplyScalar(k).add(foot);
+    rig.scale.setScalar(s); rig.updateMatrixWorld(true);
+    vr.toast(`You are ${s >= 1 ? +s.toFixed(1) + '× normal size' : Math.round(s * 100) + '% of normal size'}`);
+  }
+
+  /* ---------- pointing */
+  const _inv = new THREE.Matrix4(), _o = new THREE.Vector3(), _d = new THREE.Vector3();
+  /** Where a controller's ray meets a flat thing, in that thing's own units. */
+  function aim(c, m) {
+    _inv.copy(m).invert();
+    _o.setFromMatrixPosition(c.matrixWorld);
+    _d.set(0, 0, -1).transformDirection(c.matrixWorld);
+    const o = _o.clone().applyMatrix4(_inv), far = _o.clone().add(_d).applyMatrix4(_inv).sub(o);
+    if (Math.abs(far.z) < 1e-7) return null;
+    const t = -o.z / far.z;
+    return t > 0 ? { x: o.x + far.x * t, y: o.y + far.y * t, dist: t } : null;
+  }
+  function aimMenu(c) {
+    const h = menu.visible && aim(c, menu.matrixWorld);
+    if (!h) return null;
+    const mh = MENU_W * MH / MW, x = (h.x / MENU_W + 0.5) * MW, y = (0.5 - h.y / mh) * MH;
+    return { ...h, x, y, lx: h.x, ly: h.y, inside: x >= 0 && y >= 0 && x <= MW && y <= MH };
+  }
+  function aimBoard(c) {
+    const h = aim(c, boardMatrix());
+    return h && { pt: { x: (h.x + 0.5) * proj.W, y: (0.5 - h.y) * proj.H }, dist: h.dist, lx: h.x, ly: h.y, inside: Math.abs(h.x) <= 0.5 && Math.abs(h.y) <= 0.5 };
+  }
+  const isPen = (c) => c.userData.handed === hand || c.userData.handed === 'none';
+  function pressure(c) {
+    const gp = c.userData.src?.gamepad, hasTrigger = gp && !c.userData.src.hand;
+    return hasTrigger ? clamp(gp.buttons[0]?.value || 0.5, 0.15, 1) : 1;
+  }
+  function buzz(c, s = 0.3, ms = 15) { try { c.userData.src?.gamepad?.hapticActuators?.[0]?.pulse(s, ms); } catch { /* no rumble */ } }
+
+  function press(c) {
+    if (!vr.active || !isPen(c) || drawingWith) return;
+    const m = aimMenu(c);
+    if (m?.inside) {
+      const hit = hits.find((h) => m.x >= h.x && m.x <= h.x + h.w && m.y >= h.y && m.y <= h.y + h.h);
+      if (hit) { buzz(c); if (hit.drag) pressing = { c, id: hit.id }; hit.fn(m.x, m.y); }
+      return;
+    }
+    if (app.playing() || grab) return;
+    const b = aimBoard(c);
+    if (!b?.inside) return;
+    const l = activeLayer();
+    if (!l) return;
+    if (!l.visible) { vr.toast('This layer is hidden. Show it to draw.'); return; }
+    if (l.media) { vr.toast(`${l.name} is imported. Pick or add another layer to draw.`); return; }
+    if (app.tool() === 'camera' || app.tool() === 'picker') app.setTool('brush');
+    const s = sheet() || app.makeSheet(l.id, app.isLocked(l.id) ? null : boardMatrix());
+    if (app.tool() === 'fill') { app.fill(b.pt, s); return; }
+    app.strokeStart(s, b.pt, pressure(c), performance.now());
+    drawingWith = c;
+  }
+  function finishStroke() { drawingWith = null; app.strokeEnd(); }
+
+  /* ---------- grabbing the board: one grip moves and turns it, two grips resize it */
+  function take(c) {
+    if (!vr.active || drawingWith || app.playing()) return;
+    if (app.isLocked(proj.activeLayer)) { vr.toast('This layer is locked to the camera'); return; }
+    if (!grab) { const s = sheet(); grab = { hands: [], s, was: s?.xf || null }; }
+    if (!grab.hands.includes(c)) grab.hands.push(c);
+    buzz(c); regrip();
+  }
+  function release(c) {
+    if (!grab || !grab.hands.includes(c)) return;
+    grab.hands.splice(grab.hands.indexOf(c), 1);
+    if (grab.hands.length) { regrip(); return; }
+    if (grab.s) app.undoableMove(grab.s, grab.was);
+    grab = null;
+  }
+  const posOf = (c) => new THREE.Vector3().setFromMatrixPosition(c.matrixWorld);
+  function regrip() {
+    const m = boardMatrix().clone(), [a, b] = grab.hands;
+    if (b) { const pa = posOf(a), pb = posOf(b); grab.two = { m, d: Math.max(0.02, pa.distanceTo(pb)), mid: pa.add(pb).multiplyScalar(0.5) }; } else { grab.two = null; grab.rel = a.matrixWorld.clone().invert().multiply(m); }
+  }
+  function moveGrab(dt) {
+    const [a, b] = grab.hands;
+    if (b) {
+      const pa = posOf(a), pb = posOf(b), k = clamp(pa.distanceTo(pb) / grab.two.d, 0.1, 12), mid = pa.add(pb).multiplyScalar(0.5);
+      const o = grab.two.mid;
+      setBoard(new THREE.Matrix4().makeTranslation(mid.x, mid.y, mid.z)
+        .multiply(new THREE.Matrix4().makeScale(k, k, k)).multiply(new THREE.Matrix4().makeTranslation(-o.x, -o.y, -o.z)).multiply(grab.two.m), grab.s);
+    } else {
+      const y = stick(a).y; // push away or pull closer
+      if (y) grab.rel.premultiply(new THREE.Matrix4().makeTranslation(0, 0, y * dt * 2));
+      setBoard(a.matrixWorld.clone().multiply(grab.rel), grab.s);
+    }
+  }
+
+  /* ---------- sticks and buttons */
+  function stick(c) {
+    const ax = c.userData.src?.gamepad?.axes;
+    if (!ax || c.userData.src.hand) return { x: 0, y: 0 };
+    const o = ax.length >= 4 ? 2 : 0, f = (v = 0) => (Math.abs(v) < DEAD ? 0 : v);
+    return { x: f(ax[o]), y: f(ax[o + 1]) };
+  }
+  function pressed(c, n) {
+    const now = !!c.userData.src?.gamepad?.buttons[n]?.pressed && !c.userData.src.hand, k = c.userData.i + ':' + n, was = btnWas.get(k);
+    btnWas.set(k, now);
+    return now && !was;
+  }
+  function controls(dt) {
+    for (const c of ctrls) {
+      if (!c.userData.src) continue;
+      const st = stick(c), pen = c.userData.handed === hand, held = grab?.hands.includes(c);
+      if (!pen && !held && (st.x || st.y)) {
+        const yaw = new THREE.Euler().setFromQuaternion(headQ, 'YXZ').y;
+        rig.position.add(new THREE.Vector3(st.x, 0, st.y).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw).multiplyScalar(dt * 2.6 * rig.scale.x));
+      }
+      if (pen && !held) {
+        if (Math.abs(st.x) > 0.7 && snapReady) { turn(-Math.sign(st.x) * Math.PI / 6); snapReady = false; }
+        if (Math.abs(st.x) < 0.35) snapReady = true;
+        if (st.y && Math.abs(st.y) > Math.abs(st.x)) rig.position.y -= st.y * dt * 2 * rig.scale.x;
+        if (app.groundOn()) rig.position.y = Math.max(0, rig.position.y);
+      }
+      const b4 = pressed(c, 4), b5 = pressed(c, 5);
+      if (drawingWith) continue;
+      if (b4) { buzz(c); pen ? app.undo() : app.step(-1); }
+      if (b5) { buzz(c); pen ? app.redo() : app.step(1); }
+    }
+    rig.updateMatrixWorld(true);
+  }
+  function turn(a) {
+    const up = new THREE.Vector3(0, 1, 0);
+    rig.position.sub(headP).applyAxisAngle(up, a).add(headP);
+    rig.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(up, a));
+  }
+
+  /* ---------- every frame in the headset */
+  function readHead(frame) {
+    const pose = frame?.getViewerPose(renderer.xr.getReferenceSpace());
+    if (!pose) return false;
+    headM.fromArray(pose.transform.matrix);
+    if (!placed) {
+      // you start exactly where the shot is filmed from, looking the same way
+      const lp = new THREE.Vector3().setFromMatrixPosition(headM), lyaw = new THREE.Euler().setFromRotationMatrix(headM, 'YXZ').y;
+      const v = app.shotView(), yaw = new THREE.Euler().setFromQuaternion(v.q, 'YXZ').y - lyaw;
+      rig.scale.setScalar(1);
+      rig.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      rig.position.copy(v.p).sub(lp.applyQuaternion(rig.quaternion));
+      if (app.groundOn()) rig.position.y = Math.max(0, rig.position.y);
+      rig.updateMatrixWorld(true);
+      boardM.copy(app.shotMatrix(1.6));
+      placed = true;
+    }
+    headM.premultiply(rig.matrixWorld);
+    headM.decompose(headP, headQ, new THREE.Vector3());
+    return true;
+  }
+  function placeMenu(dt) {
+    const off = ctrls.find((c) => c.userData.src && c.userData.handed !== 'none' && c.userData.handed !== hand && c.visible);
+    const k = rig.scale.x, want = new THREE.Vector3();
+    if (off) want.setFromMatrixPosition(off.matrixWorld).add(new THREE.Vector3(0, 0.27 * k, 0));
+    else want.copy(headP).add(new THREE.Vector3(-0.55, -0.1, -0.75).multiplyScalar(k).applyAxisAngle(new THREE.Vector3(0, 1, 0), new THREE.Euler().setFromQuaternion(headQ, 'YXZ').y));
+    // with no hand to sit on it waits in the air, and only follows once you've moved away
+    if (off || !menu.userData.set || menu.position.distanceTo(want) > 0.9 * k) {
+      menu.position.lerp(want, menu.userData.set && off ? 1 - Math.exp(-dt * 25) : 1);
+      menu.userData.set = true;
+    }
+    menu.scale.setScalar(k);
+    menu.lookAt(headP);
+    menu.updateMatrixWorld(true);
+  }
+  function tick(time, frame) {
+    if (!vr.active) return;
+    const dt = Math.min(0.1, (time - last) / 1000 || 0); last = time;
+    if (!readHead(frame)) return;
+    controls(dt);
+    if (grab) moveGrab(dt);
+    app.advance(dt);
+    placeMenu(dt);
+
+    const playing = app.playing();
+    hover = null; dot.visible = false; ring.visible = false;
+    for (const c of ctrls) {
+      const u = c.userData, pen = isPen(c);
+      u.ray.visible = pen && !!u.src; u.tip.visible = u.body.visible = !!u.src && !u.src.hand;
+      u.tip.material.color.set(app.tool() === 'eraser' ? '#ff9ecb' : pen ? brush.color : '#9fd8ff');
+      if (!pen || !u.src) continue;
+      let len = 3 * rig.scale.x;
+      const m = drawingWith === c ? null : aimMenu(c), b = playing ? null : aimBoard(c);
+      if (pressing?.c === c && m) { hover = pressing.id; hits.find((h) => h.id === pressing.id)?.fn(m.x, m.y); }
+      if (m?.inside) {
+        len = m.dist; dot.visible = true; dot.position.set(m.lx, m.ly, 0.001);
+        if (!pressing) hover = hits.find((h) => m.x >= h.x && m.x <= h.x + h.w && m.y >= h.y && m.y <= h.y + h.h)?.id || null;
+      } else if (b && (b.inside || drawingWith === c)) {
+        len = b.dist; ring.visible = true;
+        const r = Math.max(2, app.size() / 2);
+        ring.position.set(b.lx, b.ly, 0); ring.scale.set(r / proj.W, r / proj.H, 1);
+        if (drawingWith === c) app.strokeMove(b.pt, pressure(c), performance.now());
+      }
+      u.ray.scale.z = len / rig.scale.x;
+    }
+
+    board.visible = !playing;
+    board.matrix.copy(boardMatrix()); board.matrixWorldNeedsUpdate = true;
+    paper.material.opacity = whitePaper ? 1 : 0.1;
+    app.composite();
+    const st = app.strokeOpacity();
+    live.visible = st != null;
+    if (live.visible) { live.material.opacity = st; live.material.map.needsUpdate = true; }
+
+    const v = app.shotView();
+    shot.position.copy(v.p); shot.quaternion.copy(v.q);
+    shot.visible = !playing && v.p.distanceTo(headP) > 0.7 * rig.scale.x;
+    if (v.fov !== shotFov) {
+      shotFov = v.fov;
+      const y = Math.tan(THREE.MathUtils.degToRad(v.fov) / 2) * 1.4, x = y * proj.W / proj.H, P = [[-x, -y], [x, -y], [x, y], [-x, y]].map(([a, b]) => [a, b, -1.4]);
+      shotLines.geometry.setFromPoints(P.flatMap((p, i) => [[0, 0, 0], p, p, P[(i + 1) % 4]]).map((p) => new THREE.Vector3(...p)));
+    }
+    if (scene.background?.isTexture) {
+      // the two-color sky wraps around you instead of sticking to your face
+      if (scene.background !== skyRound) { skyRound?.dispose(); skyRound = scene.background.clone(); skyRound.mapping = THREE.EquirectangularReflectionMapping; skyRound.needsUpdate = true; scene.background = skyRound; }
+    }
+    renderer.shadowMap.needsUpdate = playing || frameNo++ % 20 === 0; // shadows are slow on headsets
+    drawMenu();
+    renderer.render(scene, cam);
+  }
+
+  /* ---------- in and out */
+  async function supported() { try { return !!(await navigator.xr?.isSessionSupported('immersive-vr')); } catch { return false; } }
+  vr.supported = supported;
+  async function enter() {
+    if (session) return;
+    // asked for straight away: headsets only allow this right after a tap
+    session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'layers'] });
+    session.addEventListener('end', ended);
+    try {
+      app.before();
+      placed = false; menuKey = ''; menu.userData.set = false; last = performance.now();
+      live.material.map = new THREE.CanvasTexture(app.previewCanvas);
+      live.material.map.colorSpace = THREE.SRGBColorSpace; live.material.needsUpdate = true;
+      scene.add(rig, board, menu, shot);
+      oldShadowAuto = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
+      renderer.xr.enabled = true;
+      renderer.xr.setReferenceSpaceType('local-floor');
+      vr.active = true;
+      await renderer.xr.setSession(session);
+      renderer.setAnimationLoop(tick);
+    } catch (e) { const s = session; await s?.end().catch(() => {}); throw e; }
+  }
+  function exit() { session?.end().catch(() => {}); }
+  function ended() {
+    if (!session) return;
+    session = null;
+    if (drawingWith) finishStroke();
+    for (const c of [...(grab?.hands || [])]) release(c);
+    pressing = null; btnWas.clear();
+    vr.active = false;
+    // three.js tidies up after its own session in this same event, so finish just after it
+    setTimeout(() => {
+      renderer.setAnimationLoop(null);
+      renderer.xr.enabled = false;
+      renderer.shadowMap.autoUpdate = oldShadowAuto;
+      scene.remove(rig, board, menu, shot);
+      live.material.map?.dispose(); live.material.map = null;
+      skyRound?.dispose(); skyRound = null;
+      app.after();
+    }, 0);
+  }
+  return vr;
+}
