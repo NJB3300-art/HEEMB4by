@@ -1156,7 +1156,7 @@ function syncSheets(idx = proj.current, forExport = false) {
       if (locked || m.userData.locked) placeSheet(s);
       m.userData.locked = locked;
       // drawings show on top of the scene like paint on glass (unless set to hide behind models)
-      m.material.depthTest = (vr.active && !forExport) || !(locked || proj.draw.front !== false);
+      m.material.depthTest = !(locked || proj.draw.front !== false);
       m.visible = true;
       m.material.opacity = l.opacity * alpha;
       m.renderOrder = 100 + li * 3 + (alpha < 1 ? 0 : 2);
@@ -1167,7 +1167,7 @@ function syncSheets(idx = proj.current, forExport = false) {
   show(proj.frames[idx], 1);
   syncMedia(idx, forExport);
 }
-function touchSheet(frame, s) {
+function touchSheet(frame, s) { inkCount++;
   s.dirty = true;
   if (s.tex) s.tex.needsUpdate = true;
   frame.thumbDirty = true;
@@ -4114,7 +4114,7 @@ async function offerExports() {
 
 /* =================================================================== VR (see vr.js) */
 
-let vrTab = 'Brush';
+let vrTab = 'Brush', inkCount = 0; // inkCount goes up whenever a drawing may have changed
 const vr = createVR({
   renderer, scene, proj, brush, PALETTE, previewCanvas, makeCamBody, store, recall, setTool, setColor,
   lockDist: 6,
@@ -4129,6 +4129,31 @@ const vr = createVR({
   addLayer, pickLayer: (l) => { proj.activeLayer = l.id; layersChanged(); }, toggleLayer: (l) => { if (l) { l.visible = !l.visible; markAllThumbs(); layersChanged(); } },
   // the board is this layer's drawing on the current frame
   sheetOn: (layerId) => curFrame().sheets.filter((s) => s.layerId === layerId).pop() || null,
+  sheetsOn: (i, layerId) => proj.frames[i]?.sheets.filter((s) => s.layerId === layerId) || [],
+  inkStamp: () => `${inkCount}:${proj.current}:${proj.frames.length}`,
+  /** What a line through the scene hits first. careful: also feel around the spot to tell a flat wall from something round. */
+  sceneHit: (o, d, careful) => {
+    if (proj.draw.mode === 'fixed') return null;
+    const targets = models.filter((m) => m.visible).map((m) => m.root);
+    if (ground.visible) targets.push(ground);
+    const cast = (dir) => {
+      raycaster.set(o, dir);
+      const x = raycaster.intersectObjects(targets, true).find((y) => y.object.isMesh);
+      if (!x || x.distance > 500) return null;
+      const n = x.face ? x.face.normal.clone().transformDirection(x.object.matrixWorld) : d.clone().negate();
+      return { point: x.point, dist: x.distance, normal: n.dot(dir) > 0 ? n.negate() : n };
+    };
+    const hit = cast(d);
+    if (!hit) return null;
+    hit.flat = true;
+    if (careful) {
+      const a = new THREE.Vector3().crossVectors(d, Math.abs(d.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize(), b = new THREE.Vector3().crossVectors(d, a);
+      let same = 0;
+      for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const k = cast(d.clone().addScaledVector(a, x * 0.05).addScaledVector(b, y * 0.05).normalize()); if (k && k.normal.dot(hit.normal) > 0.97) same++; }
+      hit.flat = same >= 2;
+    }
+    return hit;
+  },
   makeSheet: (layerId, m) => { const s = newSheet(layerId, { ...captureCam(), aspect: proj.W / proj.H, dist: proj.draw.dist }); if (m) s.xf = matrixXf(m); curFrame().sheets.push(s); return s; },
   sheetMatrix: (s) => xfMatrix(isLocked(s.layerId) ? camLockedXf(s) : sheetXf(s)),
   setSheetMatrix: (s, m) => { s.xf = matrixXf(m); if (s.mesh) placeSheet(s); },

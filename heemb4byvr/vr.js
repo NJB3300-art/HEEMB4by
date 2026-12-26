@@ -1,10 +1,11 @@
-// heemb4by VR – stand inside the 3D scene with a headset and draw on a floating board.
-// The board is the same "sheet" the normal app draws on, so everything made in VR shows up
+// heemb4by VR – stand inside the 3D scene with a headset and draw right on the scene: ink lands on
+// whatever you point at, like in the normal app. (Or on a floating board, if you'd rather.)
+// Drawings are the same "sheets" the normal app uses, so everything made in VR shows up
 // on the timeline, in the project file and in exported videos (and the other way round).
 import * as THREE from 'three';
 import { createPanel } from './vrpanel.js';
 
-const MW = 1024, MH = 1476;       // menu picture, in pixels
+const MW = 1024, MH = 1576;       // menu picture, in pixels
 const MENU_W = 0.36;              // menu width, in metres
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const DEAD = 0.18;                // thumbstick dead zone
@@ -16,6 +17,8 @@ export function createVR(app) {
   let session = null, note = '', noteUntil = 0, placed = false, last = 0, frameNo = 0;
   let hand = app.recall('vrHand', 'right');           // the hand that draws
   let whitePaper = app.recall('vrPaper', false);
+  // where ink goes: 'world' stands on what you point at, 'surface' lies flat on it, 'board' is a floating board
+  let drawOn = app.recall('vrDraw', 'world');
   let smoothTurn = app.recall('vrTurn', 'smooth') !== 'steps';
   let turnV = 0;                                      // how fast you're turning right now
   const walkV = new THREE.Vector3(); let riseV = 0;
@@ -36,9 +39,10 @@ export function createVR(app) {
       new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.75, toneMapped: false, fog: false }));
     ray.renderOrder = 950;
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.014, 0.12, 16).rotateX(Math.PI / 2).translate(0, 0, 0.05),
-      new THREE.MeshStandardMaterial({ color: '#e9f6ff', roughness: 0.25, metalness: 0.1 }));
+      new THREE.MeshStandardMaterial({ color: '#e9f6ff', roughness: 0.25, metalness: 0.1, transparent: true }));
     const tip = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.034, 16).rotateX(-Math.PI / 2).translate(0, 0, -0.027),
-      new THREE.MeshBasicMaterial({ color: '#1d1d24', toneMapped: false }));
+      new THREE.MeshBasicMaterial({ color: '#1d1d24', toneMapped: false, transparent: true }));
+    body.renderOrder = 940; tip.renderOrder = 941; // your pen is never hidden by a drawing
     c.add(ray, body, tip);
     Object.assign(c.userData, { ray, body, tip });
     c.addEventListener('connected', (e) => { c.userData.src = e.data; c.userData.handed = e.data.handedness; });
@@ -170,7 +174,7 @@ export function createVR(app) {
     const dialog = app.dialog();
     if (dialog) panel.show('dialog', [dialog]); else if (page !== 'quick') panel.show(page, app.pageEls(page));
     const l = activeLayer(), t = app.tool(), msg = performance.now() < noteUntil ? note : '';
-    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, hand, smoothTurn, app.camLabel(), hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
+    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, hand, smoothTurn, app.camLabel(), hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
     if (key === menuKey) return;
     menuKey = key; hits = [];
     g.clearRect(0, 0, MW, MH);
@@ -201,7 +205,7 @@ export function createVR(app) {
     const [canUndo, canRedo] = app.undoState();
     row(670, 84, [
       { id: 'undo', label: 'Undo', off: !canUndo, fn: app.undo }, { id: 'redo', label: 'Redo', off: !canRedo, fn: app.redo },
-      { id: 'clear', label: 'Clear board', w: 1.4, fn: app.clear }, { id: 'onion', label: 'Onion skin', w: 1.4, on: app.onion(), fn: app.toggleOnion },
+      { id: 'clear', label: 'Clear drawing', w: 1.4, fn: app.clear }, { id: 'onion', label: 'Onion skin', w: 1.4, on: app.onion(), fn: app.toggleOnion },
     ]);
     row(770, 92, [
       { id: 'prev', label: '◀', w: 0.7, fn: () => app.step(-1) }, { id: 'play', label: app.playing() ? 'Pause' : 'Play', kind: 'lime', w: 1.2, fn: app.togglePlay }, { id: 'next', label: '▶', w: 0.7, fn: () => app.step(1) },
@@ -212,29 +216,36 @@ export function createVR(app) {
       { id: 'lp', label: '◀', w: 0.6, off: proj.layers.length < 2, fn: pick(-1) }, { id: 'ln', label: l ? l.name : 'No layer', w: 2.2, fn: pick(1) }, { id: 'lnx', label: '▶', w: 0.6, off: proj.layers.length < 2, fn: pick(1) },
       { id: 'lv', label: l?.visible ? 'Showing' : 'Hidden', w: 1.2, on: !!l?.visible, fn: () => app.toggleLayer(l) }, { id: 'la', label: '+ Layer', w: 1.2, fn: app.addLayer },
     ]);
-    row(978, 84, [
+    const onto = (id, label, w) => ({ id: 'on-' + id, label, w, on: drawOn === id, fn: () => { drawOn = id; app.store('vrDraw', id); plan = null; } });
+    row(978, 84, [onto('world', 'Draw in the scene', 1.5), onto('surface', 'Flat on surfaces', 1.4), onto('board', 'On a board', 1)]);
+    row(1078, 84, drawOn !== 'board' ? [{ id: 'here', label: 'Bring drawing to me', w: 1.5, fn: boardHere }, { id: 'fit', label: 'Fit drawing to shot', w: 1.5, fn: boardToShot }] : [
       { id: 'here', label: 'Bring board to me', w: 1.5, fn: boardHere }, { id: 'fit', label: 'Fit board to shot', w: 1.5, fn: boardToShot }, { id: 'paper', label: 'White paper', w: 1.1, on: whitePaper, fn: () => { whitePaper = !whitePaper; app.store('vrPaper', whitePaper); } },
     ]);
-    row(1078, 84, [
+    row(1178, 84, [
       { id: 'film', label: 'Film from my eyes', w: 1.5, fn: filmHere }, { id: 'big', label: 'Bigger me', fn: () => resize(1.5) }, { id: 'small', label: 'Smaller me', fn: () => resize(1 / 1.5) },
     ]);
     const cams = app.camLabel();
-    row(1178, 84, [
+    row(1278, 84, [
       { id: 'hop', label: cams.inside ? `Hop out of ${cams.name}` : 'Hop in camera', w: 1.6, on: cams.inside, fn: () => (cams.inside ? app.hopOut() : hopInto(null)) },
       { id: 'hopnext', label: cams.count > 1 ? 'Next camera' : cams.count ? '1 camera' : 'No cameras yet', w: 1.3, off: cams.count < 2, fn: () => hopInto(app.nextCam()) },
       { id: 'newcam', label: '+ Camera here', w: 1.3, fn: () => app.addCam(headP, headQ) },
     ]);
-    row(1278, 84, [
+    row(1378, 84, [
       { id: 'swap', label: `Drawing hand: ${hand}`, w: 1.5, fn: () => { hand = hand === 'right' ? 'left' : 'right'; app.store('vrHand', hand); } }, { id: 'turn', label: smoothTurn ? 'Turning: smooth' : 'Turning: steps', w: 1.4, fn: () => { smoothTurn = !smoothTurn; app.store('vrTurn', smoothTurn ? 'smooth' : 'steps'); } }, { id: 'exit', label: 'Exit VR', w: 0.9, fn: exit },
     ]);
     font(29, msg ? 700 : 500); g.fillStyle = '#0a4d86'; g.textAlign = 'center';
-    if (msg) g.fillText(msg, MW / 2, 1412, MW - 80);
-    else { g.fillText('Trigger: draw   ·   Grip: move the board, both grips: resize it', MW / 2, 1394, MW - 80); g.fillText('Sticks: walk, turn, up / down   ·   A undo   ·   X / Y frames   ·   ☰ hide this', MW / 2, 1434, MW - 80); }
+    if (msg) g.fillText(msg, MW / 2, 1512, MW - 80);
+    else { g.fillText('Trigger: draw   ·   Grip: move your drawing, both grips: resize it', MW / 2, 1494, MW - 80); g.fillText('Sticks: walk, turn, up / down   ·   A undo   ·   X / Y frames   ·   ☰ hide this', MW / 2, 1534, MW - 80); }
     mtex.needsUpdate = true;
   }
 
   /* ---------- board position */
-  function sheet() { return app.sheetOn(proj.activeLayer); }
+  // the drawing being used: on the board it's the layer's drawing, in the scene it's the one you last pointed at
+  let lastSheet = null;
+  function sheet() {
+    if (drawOn === 'board' || app.isLocked(proj.activeLayer)) return app.sheetOn(proj.activeLayer);
+    return app.sheetsOn(proj.current, proj.activeLayer).includes(lastSheet) ? lastSheet : app.sheetOn(proj.activeLayer);
+  }
   function boardMatrix() {
     const s = sheet();
     if (!s) return app.isLocked(proj.activeLayer) ? app.shotMatrix(app.lockDist) : boardM;
@@ -249,6 +260,7 @@ export function createVR(app) {
   function moveBoardTo(m) {
     if (app.isLocked(proj.activeLayer)) { vr.toast('This layer is locked to the camera'); return; }
     const s = sheet(), was = s?.xf || null;
+    if (!s && drawOn !== 'board') { vr.toast('Nothing drawn on this layer yet'); return; }
     setBoard(m, s);
     if (s) app.undoableMove(s, was);
   }
@@ -288,9 +300,85 @@ export function createVR(app) {
     const mh = MENU_W * MH / MW, x = (h.x / MENU_W + 0.5) * MW, y = (0.5 - h.y / mh) * MH;
     return { ...h, x, y, lx: h.x, ly: h.y, inside: x >= 0 && y >= 0 && x <= MW && y <= MH };
   }
-  function aimBoard(c) {
-    const h = aim(c, boardMatrix());
-    return h && { pt: { x: (h.x + 0.5) * proj.W, y: (0.5 - h.y) * proj.H }, dist: h.dist, lx: h.x, ly: h.y, inside: Math.abs(h.x) <= 0.5 && Math.abs(h.y) <= 0.5 };
+
+  /* ---------- drawing in the scene
+     The first touch decides the spot. The drawing stands there facing you, like in the normal app
+     (or lies on the surface). Strokes near your ink join that drawing; anywhere else starts a new one. */
+  const small = document.createElement('canvas'); small.width = 96; small.height = 54;
+  const sg = small.getContext('2d', { willReadFrequently: true });
+  let boxes = new WeakMap(), inkStamp = '', plan = null, planAt = 0, planCost = 0;
+  /** The part of a drawing that has ink on it, 0..1 from the top left. null: empty. */
+  function inkBox(s) {
+    const st = app.inkStamp();
+    if (st !== inkStamp) { inkStamp = st; boxes = new WeakMap(); }
+    if (boxes.has(s)) return boxes.get(s);
+    sg.clearRect(0, 0, 96, 54); sg.drawImage(s.canvas, 0, 0, 96, 54);
+    const d = sg.getImageData(0, 0, 96, 54).data;
+    let x0 = 96, y0 = 54, x1 = -1, y1 = -1;
+    for (let y = 0; y < 54; y++) for (let x = 0; x < 96; x++) if (d[(y * 96 + x) * 4 + 3] > 2) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const b = x1 < 0 ? null : { x0: x0 / 96, y0: y0 / 54, x1: (x1 + 1) / 96, y1: (y1 + 1) / 54 };
+    boxes.set(s, b);
+    return b;
+  }
+  const _n = new THREE.Vector3();
+  /** Is this controller pointing at (or close to) the ink of a drawing? Returns how far away it is. */
+  function nearInk(c, s, m) {
+    const b = inkBox(s);
+    if (!b) return 0;
+    const h = aim(c, m);
+    if (!h || Math.abs(h.x) > 0.5 || Math.abs(h.y) > 0.5) return 0;
+    if (Math.abs(_n.setFromMatrixColumn(m, 2).normalize().dot(_d)) < 0.25) return 0; // seen edge-on
+    const x = h.x + 0.5, y = 0.5 - h.y, ar = proj.W / proj.H, pad = Math.max(0.14, 0.35 * Math.max((b.x1 - b.x0) * ar, b.y1 - b.y0));
+    return x > b.x0 - pad / ar && x < b.x1 + pad / ar && y > b.y0 - pad && y < b.y1 + pad ? h.dist : 0;
+  }
+  function findSpot(c, careful) {
+    const layer = proj.activeLayer;
+    if (app.isLocked(layer)) return { s: app.sheetOn(layer), m: boardMatrix() };
+    const hit = app.sceneHit(_o.setFromMatrixPosition(c.matrixWorld).clone(), _d.set(0, 0, -1).transformDirection(c.matrixWorld).clone(), careful);
+    const near = (list) => {
+      let best = null;
+      for (const s of list) {
+        const m = app.sheetMatrix(s), dist = nearInk(c, s, m);
+        if (dist && !(hit && hit.dist < dist * 0.6) && (!best || s === lastSheet || (best.s !== lastSheet && dist < best.dist))) best = { s, m, dist };
+      }
+      return best;
+    };
+    const mine = near(app.sheetsOn(proj.current, layer));
+    if (mine) return mine;
+    // nothing here on this frame: line up with the frames around it, so animation stays in place
+    for (const d of [-1, 1, -2, 2, -3, 3]) {
+      const o = near(app.sheetsOn(proj.current + d, layer));
+      if (o) return { s: null, m: o.m };
+    }
+    // a new spot
+    const o = new THREE.Vector3().setFromMatrixPosition(c.matrixWorld), dir = new THREE.Vector3(0, 0, -1).transformDirection(c.matrixWorld);
+    const p = hit ? hit.point.clone() : o.addScaledVector(dir, proj.draw.dist * rig.scale.x);
+    const toMe = headP.clone().sub(p), d = Math.max(0.3 * rig.scale.x, toMe.length()), n = new THREE.Vector3(), hgt = Math.max(0.5 * rig.scale.x, d * 1.15);
+    const flatWall = hit && hit.flat && Math.abs(hit.normal.y) < 0.3;
+    if (hit && (drawOn === 'surface' || flatWall)) n.copy(hit.normal);
+    else if (!hit && Math.abs(dir.y) > 0.8) n.copy(toMe);          // straight up in the sky: tip it towards you
+    else n.copy(toMe).setY(0);                                      // standing upright, facing you
+    if (n.lengthSq() < 1e-6) n.set(0, 0, 1);
+    n.normalize();
+    const up = Math.abs(n.y) > 0.9 ? toMe.clone().setY(0).negate() : UP.clone();
+    if (up.lengthSq() < 1e-6) up.set(0, 0, -1);
+    const x = up.cross(n).normalize(), y = n.clone().cross(x);
+    p.addScaledVector(n, 0.004 * d + 0.004 * rig.scale.x);          // just in front, so the surface doesn't cut into it
+    if (hit && hit.normal.y > 0.6 && drawOn !== 'surface') p.addScaledVector(y, hgt * 0.3); // room above the ground for a character
+    const m = new THREE.Matrix4().makeBasis(x.multiplyScalar(hgt * proj.W / proj.H), y.multiplyScalar(hgt), n).setPosition(p);
+    return { s: null, m };
+  }
+  /** Keeps the spot under the pen up to date. Big imported models take longer to check, so they're checked less often. */
+  function spot(c, now) {
+    const t = performance.now();
+    if (now || !plan || t - planAt > Math.max(50, planCost * 8)) { plan = findSpot(c, now); planAt = performance.now(); planCost = planAt - t; }
+    return plan;
+  }
+  let strokeM = null;
+  function aimBoard(c, now = false) {
+    const m = drawingWith === c && strokeM ? strokeM : drawOn === 'board' ? boardMatrix() : spot(c, now).m;
+    const h = aim(c, m);
+    return h && { m, s: drawOn === 'board' ? sheet() : plan?.s,  pt: { x: (h.x + 0.5) * proj.W, y: (0.5 - h.y) * proj.H }, dist: h.dist, lx: h.x, ly: h.y, inside: Math.abs(h.x) <= 0.5 && Math.abs(h.y) <= 0.5 };
   }
   function liftPress() { const id = pressing.id; pressing = null; hits.find((h) => h.id === id)?.up?.(); shadowsDue = 3; }
   const isPen = (c) => c.userData.handed === hand || c.userData.handed === 'none';
@@ -309,9 +397,9 @@ export function createVR(app) {
       return;
     }
     if (app.playing() || grab) return;
-    const b = aimBoard(c);
-    if (!b?.inside) {
-      const sc = camUnder(c); // point at a camera in the scene to hop in it
+    const b = aimBoard(c, true), overCam = drawOn !== 'board' && !b?.s && camUnder(c);
+    if (!b?.inside || overCam) {
+      const sc = overCam || camUnder(c); // point at a camera in the scene to hop in it
       if (sc) { buzz(c); hopInto(sc.cam); }
       return;
     }
@@ -320,7 +408,14 @@ export function createVR(app) {
     if (!l.visible) { vr.toast('This layer is hidden. Show it to draw.'); return; }
     if (l.media) { vr.toast(`${l.name} is imported. Pick or add another layer to draw.`); return; }
     if (app.tool() === 'camera' || app.tool() === 'picker') app.setTool('brush');
-    const s = sheet() || app.makeSheet(l.id, app.isLocked(l.id) ? null : boardMatrix());
+    if (!b.s && (app.tool() === 'eraser' || app.tool() === 'fill') && drawOn !== 'board') { vr.toast(app.tool() === 'fill' ? 'Point inside a shape you drew to fill it' : 'Point at your drawing to erase it'); return; }
+    let s = b.s;
+    if (!s) {
+      s = app.sheetsOn(proj.current, l.id).find((x) => !inkBox(x)); // an emptied drawing (after Undo) gets used again
+      if (s && !app.isLocked(l.id)) app.setSheetMatrix(s, b.m);
+      if (!s) s = app.makeSheet(l.id, app.isLocked(l.id) ? null : b.m);
+    }
+    lastSheet = s; strokeM = b.m.clone();
     if (app.tool() === 'fill') { app.fill(b.pt, s); return; }
     app.strokeStart(s, b.pt, pressure(c), performance.now());
     drawingWith = c;
@@ -328,7 +423,7 @@ export function createVR(app) {
   const camUnder = (c) => app.camAt(new THREE.Vector3().setFromMatrixPosition(c.matrixWorld), new THREE.Vector3(0, 0, -1).transformDirection(c.matrixWorld));
   /** Same as Hop in camera in the normal app: the shot becomes that camera's, and you stand where it is. */
   function hopInto(sc) { app.hopIn(sc, headP, headQ); standAtShot(); }
-  function finishStroke() { drawingWith = null; app.strokeEnd(); }
+  function finishStroke() { drawingWith = null; strokeM = null; app.strokeEnd(); plan = null; }
 
   /* ---------- grabbing the board: one grip moves and turns it, two grips resize it */
   function take(c) {
@@ -336,7 +431,11 @@ export function createVR(app) {
     const thing = grab?.thing || app.grabTarget(); // a model, light, camera or drawing picked in the menu
     if (!thing && app.isLocked(proj.activeLayer)) { vr.toast('This layer is locked to the camera'); return; }
     if (!grab && thing) { grab = { hands: [], thing }; app.grabStart(); }
-    if (!grab) { const s = sheet(); grab = { hands: [], s, was: s?.xf || null }; }
+    if (!grab) {
+      const s = (drawOn !== 'board' && isPen(c) && spot(c, true).s) || sheet();
+      if (!s && drawOn !== 'board') { vr.toast('Nothing drawn on this layer yet'); return; }
+      lastSheet = s; grab = { hands: [], s, was: s?.xf || null };
+    }
     if (!grab.hands.includes(c)) grab.hands.push(c);
     buzz(c); regrip();
   }
@@ -346,12 +445,12 @@ export function createVR(app) {
     if (grab.hands.length) { regrip(); return; }
     if (grab.thing) { app.grabEnd(); shadowsDue = 3; }
     if (grab.s) app.undoableMove(grab.s, grab.was);
-    grab = null;
+    grab = null; plan = null;
   }
   const posOf = (c) => new THREE.Vector3().setFromMatrixPosition(c.matrixWorld);
   function regrip() {
     if (grab.thing) grab.thing.updateWorldMatrix(true, false);
-    const m = (grab.thing ? grab.thing.matrixWorld : boardMatrix()).clone(), [a, b] = grab.hands;
+    const m = (grab.thing ? grab.thing.matrixWorld : grab.s ? app.sheetMatrix(grab.s) : boardMatrix()).clone(), [a, b] = grab.hands;
     if (b) { const pa = posOf(a), pb = posOf(b); grab.two = { m, d: Math.max(0.02, pa.distanceTo(pb)), mid: pa.add(pb).multiplyScalar(0.5) }; } else { grab.two = null; grab.rel = a.matrixWorld.clone().invert().multiply(m); }
   }
   function setHeld(m) {
@@ -509,13 +608,15 @@ export function createVR(app) {
 
     const playing = app.playing();
     hover = null; dot.visible = false; ring.visible = false;
+    let onto = null; // what the pen is on
     for (const c of ctrls) {
       const u = c.userData, pen = isPen(c);
       u.ray.visible = pen && !!u.src; u.tip.visible = u.body.visible = !!u.src && !u.src.hand;
       u.tip.material.color.set(app.tool() === 'eraser' ? '#ff9ecb' : pen ? brush.color : '#9fd8ff');
       if (!pen || !u.src) continue;
       let len = 3 * rig.scale.x;
-      const m = drawingWith === c ? null : aimMenu(c), b = playing ? null : aimBoard(c);
+      const m = drawingWith === c ? null : aimMenu(c), b = playing || grab || m?.inside ? null : aimBoard(c);
+      if (b) onto = b.m;
       if (pressing?.c === c && pressing.late && m) {
         hover = pressing.id;
         if (Math.abs(m.y - pressing.y) > 45) { // dragging over buttons scrolls the page
@@ -532,19 +633,20 @@ export function createVR(app) {
         ring.position.set(b.lx, b.ly, 0); ring.scale.set(r / proj.W, r / proj.H, 1);
         if (drawingWith === c) app.strokeMove(b.pt, pressure(c), performance.now());
       }
-      const sc = !playing && !drawingWith && !m?.inside && !b?.inside ? camUnder(c) : null;
-      if (sc) len = sc.dist;
+      const sc = !playing && !drawingWith && !m?.inside && (!b?.inside || (drawOn !== 'board' && !b.s)) ? camUnder(c) : null;
+      if (sc) { len = sc.dist; ring.visible = false; }
       u.ray.material.color.set(sc ? '#ffd23f' : '#ffffff');
       u.ray.scale.z = len / rig.scale.x;
     }
 
     board.visible = !playing;
-    board.matrix.copy(boardMatrix()); board.matrixWorldNeedsUpdate = true;
+    paper.visible = edge.visible = drawOn === 'board';
+    board.matrix.copy(drawOn === 'board' ? boardMatrix() : onto || boardM); board.matrixWorldNeedsUpdate = true;
     paper.material.opacity = whitePaper ? 1 : 0.1;
     app.composite();
     const st = app.strokeOpacity();
     live.visible = st != null;
-    if (live.visible) { live.material.opacity = st; live.material.map.needsUpdate = true; }
+    if (live.visible) { live.material.depthTest = proj.draw.front === false; live.material.opacity = st; live.material.map.needsUpdate = true; }
 
     const v = app.shotView();
     shot.position.copy(v.p); shot.quaternion.copy(v.q);
@@ -592,7 +694,7 @@ export function createVR(app) {
       live.material.map = new THREE.CanvasTexture(app.previewCanvas);
       live.material.map.colorSpace = THREE.SRGBColorSpace; live.material.needsUpdate = true;
       scene.add(rig, board, menu, shot, skyBox);
-      menuOpen = true; openPage('quick'); skyStamp = ''; frameNo = 0; lastFrame = -1;
+      menuOpen = true; plan = strokeM = lastSheet = null; openPage('quick'); skyStamp = ''; frameNo = 0; lastFrame = -1;
       oldShadowAuto = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
       renderer.xr.enabled = true;
       renderer.xr.setReferenceSpaceType('local-floor');
