@@ -49,6 +49,10 @@ export function createVR(app) {
       release(c);
     });
     c.addEventListener('selectstart', () => press(c));
+    c.addEventListener('select', () => { // buttons on the panels work when you let go, which is when browsers allow files, keyboard and downloads
+      const p = pressing;
+      if (p?.c === c && p.late) { pressing = null; hits.find((h) => h.id === p.id)?.fn(); shadowsDue = 3; }
+    });
     c.addEventListener('selectend', () => { if (drawingWith === c) finishStroke(); if (pressing?.c === c) liftPress(); });
     c.addEventListener('squeezestart', () => take(c));
     c.addEventListener('squeezeend', () => release(c));
@@ -154,7 +158,7 @@ export function createVR(app) {
     hits.push({ id: id + 'hue', x: hx - 6, y: y0, w: hw + 12, h: hh, drag: true, up, fn: (x, y) => { const k = hues.get(id); change({ h: clamp((y - by) / bh, 0, 0.999) * 360, ...(k.s < 0.05 || k.v < 0.15 ? { s: 0.8, v: 0.95 } : {}) }); } });
   }
   const panel = createPanel({ g, font, rr, gel, colorBox, addHit: (h) => hits.push(h), hover: () => hover });
-  const PAGES = [['quick', 'Draw'], ['Brush', 'Brush'], ['Layers', 'Layers'], ['Scene', '3D scene'], ['Time', 'Timeline']];
+  const PAGES = [['quick', 'Draw'], ['Brush', 'Brush'], ['Layers', 'Layers'], ['Scene', '3D scene'], ['Time', 'Timeline'], ['Files', 'Files']];
   function openPage(p) { page = p; app.openPage(p); if (p === 'quick') panel.hide(); }
   function toggleMenu() { menuOpen = !menuOpen; menu.userData.set = false; menuKey = ''; if (pressing) liftPress(); }
   // picking a color while holding the eraser means "I want to paint again"
@@ -301,7 +305,7 @@ export function createVR(app) {
     const m = aimMenu(c);
     if (m?.inside) {
       const hit = hits.findLast((h) => m.x >= h.x && m.x <= h.x + h.w && m.y >= h.y && m.y <= h.y + h.h);
-      if (hit) { if (!hit.quiet) buzz(c); if (hit.drag) pressing = { c, id: hit.id }; hit.fn(m.x, m.y, true); shadowsDue = 3; }
+      if (hit) { if (!hit.quiet) buzz(c); if (hit.drag || hit.late) pressing = { c, id: hit.id, late: hit.late, y: m.y }; if (!hit.late) hit.fn(m.x, m.y, true); shadowsDue = 3; }
       return;
     }
     if (app.playing() || grab) return;
@@ -512,7 +516,13 @@ export function createVR(app) {
       if (!pen || !u.src) continue;
       let len = 3 * rig.scale.x;
       const m = drawingWith === c ? null : aimMenu(c), b = playing ? null : aimBoard(c);
-      if (pressing?.c === c && m) { hover = pressing.id; hits.find((h) => h.id === pressing.id)?.fn(m.x, m.y); }
+      if (pressing?.c === c && pressing.late && m) {
+        hover = pressing.id;
+        if (Math.abs(m.y - pressing.y) > 45) { // dragging over buttons scrolls the page
+          const s = hits.find((h) => h.id === 'pscroll');
+          pressing = s ? { c, id: 'pscroll' } : null; s?.fn(m.x, m.y, true);
+        }
+      } else if (pressing?.c === c && m) { hover = pressing.id; hits.find((h) => h.id === pressing.id)?.fn(m.x, m.y); }
       if (m?.inside) {
         len = m.dist; dot.visible = true; dot.position.set(m.lx, m.ly, 0.001);
         if (!pressing) hover = hits.findLast((h) => m.x >= h.x && m.x <= h.x + h.w && m.y >= h.y && m.y <= h.y + h.h)?.id || null;
@@ -565,6 +575,12 @@ export function createVR(app) {
   /* ---------- in and out */
   async function supported() { try { return !!(await navigator.xr?.isSessionSupported('immersive-vr')); } catch { return false; } }
   vr.supported = supported;
+  vr.things = [rig, board, menu, shot, skyBox];
+  /** A spot in front of you, facing you. */
+  vr.inFront = (dist, down = 0) => {
+    const y = new THREE.Euler().setFromQuaternion(headQ, 'YXZ').y, q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, y, 0));
+    return { p: headP.clone().add(new THREE.Vector3(0, -down, -dist).multiplyScalar(rig.scale.x).applyQuaternion(q)), q, k: rig.scale.x };
+  };
   async function enter() {
     if (session) return;
     // asked for straight away: headsets only allow this right after a tap

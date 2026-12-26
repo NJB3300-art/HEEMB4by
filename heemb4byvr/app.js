@@ -1156,7 +1156,7 @@ function syncSheets(idx = proj.current, forExport = false) {
       if (locked || m.userData.locked) placeSheet(s);
       m.userData.locked = locked;
       // drawings show on top of the scene like paint on glass (unless set to hide behind models)
-      m.material.depthTest = vr.active || !(locked || proj.draw.front !== false);
+      m.material.depthTest = (vr.active && !forExport) || !(locked || proj.draw.front !== false);
       m.visible = true;
       m.material.opacity = l.opacity * alpha;
       m.renderOrder = 100 + li * 3 + (alpha < 1 ? 0 : 2);
@@ -1596,6 +1596,7 @@ function mediaCardXf(a, c, n = 0) {
 async function importMedia(file) {
   const kind = mediaKind(file);
   if (!kind) { toast('Pick a photo, video or sound file'); return; }
+  const drawingOn = proj.activeLayer;
   let m;
   try { m = await makeMedia(file, kind, file.name); }
   catch { toast(kind === 'audio' ? 'That sound file could not be read' : `That ${kind === 'video' ? 'video' : 'photo'} could not be opened`); return; }
@@ -1613,6 +1614,8 @@ async function importMedia(file) {
     add();
     pushUndo('import', () => { proj.layers.splice(proj.layers.indexOf(l), 1); proj.activeLayer = proj.layers[Math.max(0, at - 1)].id; layersChanged(); }, add);
     openPanel('Layers');
+    shelfAdd(kind, file.name, [{ name: file.name, blob: file }]);
+    if (vr.active) { proj.activeLayer = drawingOn; layersChanged(); }
     toast(`${l.name}: sound plays from frame ${proj.current + 1} (${m.dur.toFixed(1)} s)`);
     return;
   }
@@ -1631,6 +1634,17 @@ async function importMedia(file) {
   add();
   pushUndo('import', () => { proj.layers.splice(proj.layers.indexOf(l), 1); mediaSheets.delete(l.id); if (selectedArt?.sheets.includes(s)) dropArt(); proj.activeLayer = proj.layers[Math.max(0, at - 1)].id; markAllThumbs(); layersChanged(); }, add);
   openPanel('Layers');
+  shelfAdd(kind, file.name, [{ name: file.name, blob: file }]);
+  if (vr.active) {
+    // stand it in front of you, ready to be held, and keep drawing on the layer you were on
+    const at = vr.inFront(2.2, 0.1), hgt = Math.min(1.3, 2 * m.canvas.height / m.canvas.width) * at.k;
+    s.xf = s.homeXf = { p: at.p.toArray(), q: at.q.toArray(), s: [hgt * m.canvas.width / m.canvas.height, hgt, 1] };
+    if (s.mesh) placeSheet(s);
+    pickLayerArt(l);
+    proj.activeLayer = drawingOn; layersChanged();
+    toast(`${l.name} is in front of you. Hold a grip to move it.`);
+    return;
+  }
   toast(kind === 'video' ? `${l.name}: video plays from frame ${proj.current + 1}` : `${l.name} added`);
 }
 /** A button that opens the phone's photo library / the computer's files. */
@@ -3152,7 +3166,47 @@ function exportDialog() {
   });
 }
 
+/* While you're in VR the headset owns the screen, so pictures for export are painted off to the side.
+   Everything is put back straight away, so the headset view never notices. */
+let sideRT = null, sideExport = false;
+function renderSideFrame(ctx, i) {
+  const { W, H } = proj, f = proj.frames[i], xr = renderer.xr.enabled, target = renderer.getRenderTarget();
+  const was = { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov, bg: scene.background, grid: grid.visible, gz: gizmo.visible, things: vr.things.map((o) => o.visible), auto: renderer.shadowMap.autoUpdate };
+  if (!sideRT || sideRT.width !== W || sideRT.height !== H) {
+    sideRT?.dispose();
+    sideRT = new THREE.WebGLRenderTarget(W, H, { samples: 4, colorSpace: THREE.LinearSRGBColorSpace });
+    sideRT.isXRRenderTarget = true;            // same final colors as the screen
+    renderer.setRenderTarget(sideRT);
+    sideRT.texture.colorSpace = THREE.SRGBColorSpace;
+  }
+  try {
+    renderer.xr.enabled = false;
+    camera.position.fromArray(f.cam.p); camera.quaternion.fromArray(f.cam.q); camera.fov = f.cam.fov;
+    if (camera.view?.enabled) camera.clearViewOffset();
+    camera.updateProjectionMatrix();
+    grid.visible = gizmo.visible = false; camsVisible(false);
+    for (const o of vr.things) o.visible = false;
+    setModelTimes(i); syncSheets(i, true);
+    if (proj.env.skyMode === 'gradient') scene.background = gradTex;
+    renderer.shadowMap.autoUpdate = true;
+    renderer.setRenderTarget(sideRT);
+    renderer.render(scene, camera);
+    const px = new Uint8Array(W * H * 4), img = ctx.createImageData(W, H);
+    renderer.readRenderTargetPixels(sideRT, 0, 0, W, H, px);
+    for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); // it comes out upside down
+    for (let k = 3; k < img.data.length; k += 4) img.data[k] = 255;
+    ctx.putImageData(img, 0, 0);
+  } finally {
+    renderer.setRenderTarget(target); renderer.xr.enabled = xr; renderer.shadowMap.autoUpdate = was.auto; renderer.shadowMap.needsUpdate = true;
+    camera.position.copy(was.p); camera.quaternion.copy(was.q); camera.fov = was.fov; camera.updateProjectionMatrix();
+    if (zoom.s > 1) applyZoom();
+    scene.background = was.bg; grid.visible = was.grid; gizmo.visible = was.gz;
+    vr.things.forEach((o, k) => { o.visible = was.things[k]; });
+    setModelTimes(proj.current); syncSheets(); camsVisible(!playing);
+  }
+}
 function renderExportFrame(ctx, i) {
+  if (sideExport) { renderSideFrame(ctx, i); return; }
   const f = proj.frames[i];
   applyCam(f.cam);
   setModelTimes(i);
@@ -3163,6 +3217,7 @@ function renderExportFrame(ctx, i) {
 }
 
 function withExportRenderer(fn) {
+  if (vr.active) { sideExport = true; return Promise.resolve().then(fn).finally(() => { sideExport = false; sideRT?.dispose(); sideRT = null; }); }
   exporting = true;
   if (camera.view?.enabled) camera.clearViewOffset();
   const keepGrid = grid.visible, keepGizmo = gizmo.object;
@@ -3188,6 +3243,7 @@ function exportFrame() {
   withExportRenderer(async () => { await prepMediaFor(proj.current); renderExportFrame(c.getContext('2d'), proj.current); }).then(() => {
     const url = c.toDataURL('image/png');
     c.toBlob((blob) => {
+      if (vr.active) keepExport(blob, `${safeName()} frame ${proj.current + 1}.png`);
       openDlg((d) => d.append(h('h2', { id: 'dlgTitle' }, `Frame ${proj.current + 1}`),
         h('p', {}, inPreview ? 'Downloads are blocked inside this preview. Right-click or long-press the picture to save it, or open the site at njb3300-art.github.io/HEEMB4by.' : 'Save it with Download, or right-click / long-press the picture.'),
         h('img', { src: url, alt: `Frame ${proj.current + 1} of ${proj.name}` }),
@@ -3217,13 +3273,26 @@ async function exportVideo(loops) {
   const total = proj.frames.length * loops;
   openDlg((d) => d.append(h('h2', { id: 'dlgTitle' }, 'Recording video…'), h('p', { id: 'expProg' }, `Frame 0 of ${total}`)));
   await withExportRenderer(async () => {
+    // in VR every frame is painted first, so the video plays at the right speed even on a slow headset
+    const ready = [], n = proj.frames.length;
+    if (sideExport && n * proj.W * proj.H * 4 < 320e6) {
+      for (let i = 0; i < n; i++) {
+        await prepMediaFor(i);
+        renderExportFrame(ctx, i);
+        ready.push(await createImageBitmap(c));
+        const prog = document.getElementById('expProg');
+        if (prog) prog.textContent = `Getting frame ${i + 1} of ${n} ready`;
+        await new Promise((res) => setTimeout(res, 15)); // let the headset draw in between
+      }
+    }
     rec.start();
-    const wait = 1000 / proj.fps;
+    const wait = 1000 / proj.fps, begun = performance.now();
     for (let k = 0; k < total; k++) {
-      const t0 = performance.now();
-      await prepMediaFor(k % proj.frames.length);
+      const t0 = ready.length ? begun + k * wait : performance.now();
+      if (!ready.length) await prepMediaFor(k % proj.frames.length);
       if (soundDest && k % proj.frames.length === 0) { stopSounds(); startSounds(0, soundDest); }
-      renderExportFrame(ctx, k % proj.frames.length);
+      if (ready.length) ctx.drawImage(ready[k % n], 0, 0);
+      else renderExportFrame(ctx, k % proj.frames.length);
       track.requestFrame?.();
       const prog = document.getElementById('expProg');
       if (prog) prog.textContent = `Frame ${k + 1} of ${total}`;
@@ -3232,8 +3301,10 @@ async function exportVideo(loops) {
     stopSounds();
     rec.stop();
     await done;
+    for (const b of ready) b.close();
   });
   const blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
+  if (vr.active) keepExport(blob, `${safeName()}.${(rec.mimeType || '').includes('mp4') ? 'mp4' : 'webm'}`);
   const url = URL.createObjectURL(blob);
   const kind = (rec.mimeType || 'video/webm').includes('mp4') ? 'MP4' : 'WebM';
   openDlg((d) => d.append(h('h2', { id: 'dlgTitle' }, 'Your video'),
@@ -3679,6 +3750,7 @@ function saveButtons(blob, filename) {
     const a = h('a', { href: url, download: filename });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
+    if (vr.active) toast('Download started. It goes to Files, in Downloads.');
     if (inPreview) toast('If nothing downloaded, open the site at njb3300-art.github.io/HEEMB4by to save files');
   });
   row.push(dl);
@@ -3709,6 +3781,8 @@ async function importFiles(fileList) {
     toast(`Loading ${g.name}…`);
     try {
       const m = await addModelFromFiles(g);
+      shelfAdd('model', g.name, g.files.map((f) => ({ name: f.name, blob: new Blob([f.data]) })));
+      if (vr.active) { const at = vr.inFront(3.5); m.root.position.set(at.p.x, 0, at.p.z); }
       setTool('camera');
       selectModel(m);
       showTab('Scene');
@@ -3953,6 +4027,91 @@ $('newBtn').addEventListener('click', newProjectDialog);
 $('projName').addEventListener('input', (e) => { proj.name = e.target.value.trim() || 'My animation'; saveSoon(); });
 $('projName').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.target.blur(); } });
 
+/* =================================================================== files in VR
+   My files: everything you import is kept on this device, so it can be placed again from inside VR.
+   My exports: what you record in VR is kept too, until you delete it. */
+const filesPane = h('div', { class: 'sect' });
+const shelfList = async (k) => (await kvGet(k)) || [];
+let shelfBusy = Promise.resolve();
+function keep(listKey, entry, parts, max) {
+  shelfBusy = shelfBusy.then(async () => {
+    const list = await shelfList(listKey);
+    const same = listKey === 'shelf' && list.find((x) => x.name === entry.name && x.size === entry.size);
+    if (same) return;
+    await kvPut(`${listKey}:${entry.id}`, parts);
+    list.unshift(entry);
+    for (const old of list.splice(max)) await kvDel(`${listKey}:${old.id}`);
+    await kvPut(listKey, list);
+    renderFilesPane();
+  }).catch(() => { /* no room left on this device: the import or export itself still worked */ });
+  return shelfBusy;
+}
+function shelfAdd(kind, name, parts) {
+  const size = parts.reduce((a, p) => a + p.blob.size, 0);
+  if (size < 250e6) keep('shelf', { id: uid(), kind, name, size }, parts, 40);
+}
+function keepExport(blob, name) { keep('vrexports', { id: uid(), name, size: blob.size, type: blob.type, at: Date.now() }, [{ name, blob }], 12); freshExport = true; }
+let freshExport = false;
+/** Takes any mix of files: models with their textures, photos, videos, sounds. */
+async function importAny(files) {
+  if (files.some((f) => MODEL_FORMATS[ext(f.name)])) await importFiles(files);
+  else for (const f of files) await importMedia(f);
+}
+const vrPick = h('input', { type: 'file', multiple: true });
+vrPick.addEventListener('change', async () => {
+  const fs = [...vrPick.files]; vrPick.value = '';
+  await importAny(fs);
+  if (!vr.active) toast('Added, and kept in My files. Press VR to go back in.');
+});
+async function renderFilesPane() {
+  const mine = await shelfList('shelf'), made = await shelfList('vrexports');
+  const mb = (n) => (n > 1e6 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  const rowOf = (listKey, f, small, open) => h('li', {},
+    h('button', { type: 'button', class: 'nm', onclick: open }, f.name, h('small', {}, small)),
+    h('button', { type: 'button', class: 'mini', 'aria-label': 'Delete ' + f.name, onclick: async () => {
+      if (!(await confirmDlg('Delete file?', `Delete “${f.name}” from this list? Projects that use it keep it.`, 'Delete'))) return;
+      const list = await shelfList(listKey);
+      await kvPut(listKey, list.filter((x) => x.id !== f.id)); await kvDel(`${listKey}:${f.id}`);
+      renderFilesPane();
+    } }, svg(ICON.trash)));
+  filesPane.replaceChildren(
+    h('h3', {}, 'Import'),
+    h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn primary', onclick: () => vrPick.click() }, '+ Pick files from the headset')),
+    h('p', {}, 'Models, photos, videos and sounds. The headset may step out of VR while you pick. If it does, press VR again after.'),
+    h('h3', {}, 'My files'),
+    mine.length ? h('ul', {}, ...mine.map((f) => rowOf('shelf', f, `${{ model: '3D model', image: 'photo', video: 'video', audio: 'sound' }[f.kind]} · ${mb(f.size)}`, async () => {
+      const parts = await kvGet(`shelf:${f.id}`);
+      if (!parts) { toast('That file is no longer on this device'); return; }
+      toast(`Adding ${f.name}…`);
+      await importAny(parts.map((p) => new File([p.blob], p.name, { type: p.blob.type })));
+    }))) : h('p', {}, 'Everything you import on this device shows up here, ready to place without leaving VR.'),
+    h('h3', {}, 'Export'),
+    h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn primary', onclick: exportDialog }, 'Export video or picture')),
+    made.length ? h('h3', {}, 'My exports') : '',
+    made.length ? h('ul', {}, ...made.map((f) => rowOf('vrexports', f, mb(f.size), () => showExport(f)))) : '',
+  );
+}
+async function showExport(f) {
+  const part = (await kvGet(`vrexports:${f.id}`))?.[0];
+  if (!part) { toast('That file is no longer on this device'); return; }
+  const url = URL.createObjectURL(part.blob), video = part.blob.type.startsWith('video/');
+  openDlg((d) => d.append(h('h2', { id: 'dlgTitle' }, f.name),
+    video ? h('video', { src: url, controls: true, autoplay: true, loop: true, playsinline: true }) : h('img', { src: url, alt: f.name }),
+    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'btn', onclick: () => closeDlg() }, 'Done'), ...saveButtons(part.blob, f.name))),
+  () => setTimeout(() => URL.revokeObjectURL(url), 1000));
+}
+/** Back out of VR with new exports: offer them for download on the normal page. */
+async function offerExports() {
+  if (!freshExport || scrim.classList.contains('open')) return;
+  freshExport = false;
+  await shelfBusy;
+  const made = await shelfList('vrexports');
+  if (!made.length) return;
+  openDlg((d) => d.append(h('h2', { id: 'dlgTitle' }, 'Made in VR'), h('p', {}, 'Tap one to watch it or download it.'),
+    h('div', { class: 'row' }, ...made.map((f) => h('button', { type: 'button', class: 'btn', onclick: () => { closeDlg(); showExport(f); } }, f.name))),
+    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'btn primary', onclick: () => closeDlg() }, 'Done'))));
+}
+
 /* =================================================================== VR (see vr.js) */
 
 let vrTab = 'Brush';
@@ -3981,8 +4140,8 @@ const vr = createVR({
   shotMatrix: (d) => xfMatrix(sheetXf({ anchor: { ...captureCam(), aspect: proj.W / proj.H, dist: d } })),
   filmFrom: (p, q) => { camera.position.copy(p); camera.quaternion.copy(q); syncControllersFromCamera(); updateFrameCamera(); },
   // the normal app's own panels, shown on the VR menu
-  openPage: (p) => showTab(['Brush', 'Layers', 'Scene'].includes(p) ? p : 'Layers'), // Brush is slow to redraw, so it's only open when you look at it
-  pageEls: (p) => (p === 'Time' ? [document.querySelector('.tbar'), $('addFrameBtn'), $('updateCamBtn')] : [$('pane' + p)]),
+  openPage: (p) => { if (p === 'Files') renderFilesPane(); showTab(['Brush', 'Layers', 'Scene'].includes(p) ? p : 'Layers'); }, // Brush is slow to redraw, so it's only open when you look at it
+  pageEls: (p) => (p === 'Files' ? [filesPane] : p === 'Time' ? [document.querySelector('.tbar'), $('addFrameBtn'), $('updateCamBtn')] : [$('pane' + p)]),
   dialog: () => (scrim.classList.contains('open') ? dlg : null),
   // whatever is picked (model, light, camera, drawing) can be held with the grips
   grabTarget: () => (tool === 'camera' && gizmo.object) || null,
@@ -4023,9 +4182,10 @@ const vr = createVR({
   composite: renderDisplay,
   advance: () => { if (playing) advancePlay(); gizmo.visible = false; syncHoppedCam(); syncSheets(); },
   before: () => { if (playing) stopPlay(); closeDlg(); dropArt(); if (tool === 'camera' || tool === 'picker') setTool('brush'); stopOrbitGlide(); vrTab = activeTab; },
-  after: () => { if (box.firstChild !== glc) box.prepend(glc); if (playing) stopPlay(); showTab(vrTab); applyEnv(timeAt(proj.current)); layoutBox(); setTool(tool); markAllThumbs(); goTo(proj.current); rebuildStrip(); saveSoon(); },
+  after: () => { if (box.firstChild !== glc) box.prepend(glc); if (playing) stopPlay(); showTab(vrTab); applyEnv(timeAt(proj.current)); layoutBox(); setTool(tool); markAllThumbs(); goTo(proj.current); rebuildStrip(); saveSoon(); offerExports(); },
 });
 $('vrBtn').addEventListener('click', async () => {
+  if (exporting) { toast('Wait for the export to finish first'); return; }
   try {
     if (navigator.xr && await vr.supported()) { await vr.enter(); return; }
   } catch (e) { console.warn('VR', e); toast("Your headset didn't start VR. Try again."); return; }

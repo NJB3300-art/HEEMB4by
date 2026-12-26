@@ -98,6 +98,12 @@ export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
     }
     if (tag === 'SELECT') { inline({ kind: 'select', el: e, t: '' }, 520, 68); return; }
     if (tag === 'INPUT' || tag === 'TEXTAREA') { if (!['range', 'checkbox', 'color'].includes(e.type)) block({ kind: 'field', el: e }, 72); return; }
+    if (tag === 'IMG' || tag === 'VIDEO') { // the finished picture or video
+      const w = e.videoWidth || e.naturalWidth || 16, h = e.videoHeight || e.naturalHeight || 9;
+      if (w === 16) e.addEventListener(tag === 'IMG' ? 'load' : 'loadeddata', () => { dirty = true; }, { once: true });
+      block({ kind: 'image', img: e, iw: w, ih: h }, Math.min(620, (R - L) * h / w + 16));
+      return;
+    }
     if (tag === 'CANVAS') { block({ kind: 'image', img: e }, 170); return; }
     if (tag === 'BUTTON') {
       if (MOUSE_ONLY.has(text(e))) return;
@@ -158,13 +164,13 @@ export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
         gel(id, x, y, w, h, it.t, null, { on: it.on, kind: it.lime ? 'lime' : '', off: it.off, px: 30, noHit: true });
         if (it.svg) icon(it.svg, x + w / 2, mid, 38, it.on ? '#fff' : it.el.classList.contains('off') ? 'rgba(10,61,102,0.4)' : ink);
         if (it.dot) { g.beginPath(); g.arc(x + 38, mid, 15, 0, 7); g.fillStyle = it.dot; g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke(); }
-        if (!it.off) hit({ fn: () => it.el.click() });
+        if (!it.off) hit({ late: true, fn: () => it.el.click() });
       } else if (it.kind === 'swatch' || it.kind === 'brush' || it.kind === 'image') {
         rr(x, y, w, h, 18); g.fillStyle = it.kind === 'swatch' ? it.color : it.dark ? '#152238' : 'rgba(255,255,255,0.85)'; g.fill();
-        if (it.img) { try { const ih = it.kind === 'brush' ? h - 42 : h - 16, k = Math.min((w - 16) / it.img.width, ih / it.img.height); g.drawImage(it.img, x + (w - it.img.width * k) / 2, y + 8 + (ih - it.img.height * k) / 2, it.img.width * k, it.img.height * k); } catch { /* not ready */ } }
+        if (it.img) { try { const pw = it.iw || it.img.width, ph = it.ih || it.img.height, ih = it.kind === 'brush' ? h - 42 : h - 16, k = Math.min((w - 16) / pw, ih / ph); g.drawImage(it.img, x + (w - pw * k) / 2, y + 8 + (ih - ph * k) / 2, pw * k, ph * k); } catch { /* not ready */ } }
         if (it.kind === 'brush') { font(24, 600); g.fillStyle = it.dark ? '#dff2ff' : ink; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(it.t, x + w / 2, y + h - 20, w - 14); }
         g.lineWidth = it.on || hot ? 7 : 2; g.strokeStyle = it.on ? '#0a6fc2' : hot ? '#39b6ff' : 'rgba(50,130,190,0.45)'; rr(x, y, w, h, 18); g.stroke();
-        if (it.el) hit({ fn: () => it.el.click() });
+        if (it.el) hit({ late: true, fn: () => it.el.click() });
       } else if (it.kind === 'check') {
         rr(x + 4, y + 12, 40, 40, 11); g.fillStyle = it.el.checked ? '#1d9be6' : '#fff'; g.fill(); g.lineWidth = hot ? 5 : 3; g.strokeStyle = '#0a6fc2'; g.stroke();
         if (it.el.checked) { g.beginPath(); g.moveTo(x + 13, y + 33); g.lineTo(x + 21, y + 42); g.lineTo(x + 36, y + 23); g.lineWidth = 6; g.strokeStyle = '#fff'; g.stroke(); }
@@ -186,7 +192,7 @@ export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
       } else if (it.kind === 'field') {
         rr(x, y, w, h, 20); g.fillStyle = '#fff'; g.fill(); g.lineWidth = hot ? 5 : 3; g.strokeStyle = '#0a6fc2'; g.stroke();
         left(it.el.type === 'password' ? '•'.repeat(it.el.value.length) : it.el.value || it.el.placeholder || '', x + 22, mid + 2, w - 44);
-        hit({ fn: () => it.el.focus() });
+        hit({ late: true, fn: () => { it.el.blur(); it.el.focus(); } }); // opens the headset's keyboard
       } else if (it.kind === 'color') {
         colorBox(id, x, y, 560, h, it.hex.value, (c, done) => { it.hex.value = c; fire(it.hex, 'input'); if (done) fire(it.hex, 'change'); }, top, bottom);
       }
@@ -203,6 +209,7 @@ export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
   function stamp() {
     let v = '';
     for (const r of roots) for (const f of r.querySelectorAll('input.cw-hex, input[type=text], input:not([type])')) v += f.value;
+    for (const r of roots) for (const f of r.querySelectorAll('video')) v += Math.floor(f.currentTime * 15);
     return `${key}|${dirty}|${scroll.get(key) || 0}|${v}`;
   }
   const panel = { show, hide, draw, stamp, drag: null, touch() { dirty = true; }, scrollBy(d) { if (key) scroll.set(key, Math.max(0, (scroll.get(key) || 0) + d)); } };
