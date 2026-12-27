@@ -7,6 +7,7 @@ import { Sky } from 'three/addons/objects/Sky.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { colorWheel } from '../colorwheel.js';
 import { createVR } from './vr.js';
+import { partsOf, ownColor, showPaint, paintPart, partHit } from './paint.js';
 import { findBones, facing, readPose, writePose, mixPose, refreshSkin } from './poser.js';
 import { ACCEPT, MODEL_FORMATS, ext, groupFiles, parseModel, normalize, setRenderer } from '../importers.js';
 import { BRUSHES, BRUSH_BY_ID, CATEGORIES, DEFAULTS as BRUSH_DEFAULTS, EDITABLE, beginStroke, strokePoint, endStroke as finishEngine, preview, clearPreviews, registerBrush, unregisterBrush } from '../brushes.js';
@@ -387,6 +388,7 @@ async function addModelFromFiles(entry, saved) {
     clip: saved?.clip ?? 0, clips: animations, mixer: null, rig: findBones(object), base: null, posed: false,
   };
   if (m.rig) object.traverse((o) => { if (o.isSkinnedMesh) o.frustumCulled = false; }); // a raised arm shouldn't make the body vanish
+  m.paint = saved?.paint || {}; showPaint(m);
   if (saved?.inner) applyTransform(inner, saved.inner);
   if (saved?.transform) applyTransform(root, saved.transform);
   if (animations.length) {
@@ -406,7 +408,8 @@ function addSampleModel(saved) {
   root.name = 'Sample town';
   const inner = buildSampleScene();
   root.add(inner);
-  const m = { id: saved?.id || uid(), name: 'Sample town', kind: 'sample', files: null, root, inner, visible: saved?.visible ?? true, animate: false, clip: 0, clips: [], mixer: null };
+  const m = { id: saved?.id || uid(), name: 'Sample town', kind: 'sample', files: null, root, inner, visible: saved?.visible ?? true, animate: false, clip: 0, clips: [], mixer: null, paint: saved?.paint || {} };
+  showPaint(m);
   if (saved?.transform) applyTransform(root, saved.transform);
   root.visible = m.visible;
   scene.add(root);
@@ -1062,6 +1065,7 @@ function pickWithRay(onCam) {
     return;
   }
   const m = models.find((mm) => { let found = false; mm.root.traverse((o) => { if (o === hit) found = true; }); return found; });
+  if (m) { m.pointed = partHit(m, hits[0]); if (m !== selectedModel) m.part = 'all'; }
   selectModel(m || null);
   if (m) openPanel('Scene');
 }
@@ -2885,7 +2889,7 @@ function renderScenePane() {
         check('Play its animation with the frames', m.animate, (v) => { m.animate = v; setModelTimes(proj.current); markAllThumbs(); saveSoon(); }),
         h('div', { class: 'row' }, h('span', { class: 'note' }, 'Clip'), sel)));
     }
-    p.append(sect);
+    p.append(sect, colorSection(m));
   }
 
   p.append(lightsSection(), skySection());
@@ -2925,6 +2929,56 @@ function renderScenePane() {
     slider('Lens (field of view)', camera.fov, 15, 110, 1, (v) => { camera.fov = v; camera.updateProjectionMatrix(); }, (v) => v + '°'),
     slider('Walk speed', fly.speed, 0.5, 30, 0.5, (v) => { fly.speed = v; }, (v) => v + ' m/s'),
     h('p', { class: 'note' }, 'Each frame remembers the camera, including the lens. Change the view, then use “Camera moved: update frame” to save it to the current frame. Frames added while inside a camera put you back inside it.')));
+}
+
+/** Changing a model's color: all of it, or one part. */
+function colorSection(m) {
+  const parts = partsOf(m), sect = h('div', { class: 'sect' }, h('h3', {}, 'Model color'));
+  if (!parts.length) { sect.append(h('p', { class: 'note' }, 'This model has no colors that can be changed.')); return sect; }
+  if (typeof m.part === 'number' && !parts[m.part]) m.part = 'all';
+  const part = parts.length > 1 ? m.part ?? 'all' : 'all', first = part === 'all' ? 0 : part;
+  const copy = () => JSON.parse(JSON.stringify(m.paint)), shown = (i) => m.paint[i]?.c || ownColor(parts[i]);
+  let was = null;
+  const change = (c) => { was ||= copy(); paintPart(m, part, c); };
+  const put = (p) => { m.paint = JSON.parse(JSON.stringify(p)); showPaint(m); markAllThumbs(); saveSoon(); if (activeTab === 'Scene') renderScenePane(); };
+  const done = () => {
+    if (!was) return;
+    const old = was, now = copy(); was = null;
+    if (JSON.stringify(old) !== JSON.stringify(now)) pushUndo('model color', () => put(old), () => put(now));
+    put(now);
+  };
+
+  if (parts.length > 1) {
+    const list = h('ul', { class: 'list', style: 'margin-bottom:10px' });
+    const line = (id, name, color) => {
+      const dot = h('i', { class: 'dot', style: 'margin-right:8px' }); dot.style.background = color;
+      const b = h('button', { type: 'button', class: 'nm', 'aria-pressed': String(id === part) }, dot, name);
+      b.addEventListener('click', () => { m.part = id; renderScenePane(); });
+      list.append(h('li', { class: id === part ? 'sel' : '' }, b));
+    };
+    const same = parts.every((_, i) => shown(i) === shown(0));
+    line('all', 'Whole model', same ? shown(0) : '');
+    parts.forEach((p, i) => {
+      if (parts.length > 12 && i !== m.pointed) return;
+      line(i, `Part ${i + 1}${p.name ? ': ' + p.name : ''}${i === m.pointed ? ' (you pointed here)' : ''}`, shown(i));
+    });
+    sect.append(list, h('p', { class: 'note', style: 'margin:-2px 0 10px' }, 'To find a part, point at it on the model with the Select tool. Then pick it in this list.'));
+  }
+  const now = m.paint[first], quick = h('div', { class: 'row', role: 'group', 'aria-label': 'Quick colors', style: 'margin-bottom:10px' });
+  for (const c of PALETTE) {
+    const b = h('button', { type: 'button', class: 'sw', 'aria-label': 'Color ' + c, 'aria-pressed': String(now?.c === c), style: 'width:30px;height:30px' });
+    b.style.background = c;
+    b.addEventListener('click', () => { change({ c, ...(now && !now.a ? { a: 1 } : {}) }); done(); });
+    quick.append(b);
+  }
+  const wheel = colorWheel({ value: shown(first), label: 'Model color', size: 150, onInput: (c) => change({ c }), onChange: done });
+  const amount = slider('How strong', now?.a ?? 1, 0, 1, 0.01, (a) => change({ a }), (v) => Math.round(v * 100) + '%');
+  amount.querySelector('input').addEventListener('change', done);
+  sect.append(quick, wheel.el, h('div', { style: 'height:10px' }), amount);
+  if (part === 'all' ? parts.length > 1 || parts[0].detail : parts[part].detail) sect.append(check('Keep its details (light and dark spots)', now?.k ?? true, (k) => { change({ k }); done(); }));
+  const some = part === 'all' ? Object.keys(m.paint).length : now;
+  sect.append(h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { type: 'button', class: 'btn', ...(some ? {} : { disabled: true }), onclick: () => { was ||= copy(); if (part === 'all') m.paint = {}; else delete m.paint[part]; done(); } }, 'Back to its first color')));
+  return sect;
 }
 
 function chipRow(label, items, current, onPick) {
@@ -3465,6 +3519,7 @@ async function saveNow() {
     if (!entry && list.length >= MAX_PROJECTS) { $('saveStatus').textContent = 'Not saved: 10 projects max'; return; }
     await idb('readwrite', (s) => s.put(data, projKey(proj.id)));
     // poses live next to the project, so opening it in the regular app can't lose them
+    await kvPut(`paint:${proj.id}`, Object.fromEntries(models.filter((m) => Object.keys(m.paint).length).map((m) => [m.id, m.paint])));
     await kvPut(`poses:${proj.id}`, Object.fromEntries(proj.frames.filter((f) => Object.keys(f.poses).length).map((f) => [f.id, f.poses])));
     let thumb = null;
     try { const t = proj.frames[0]?.thumb; if (t && t.width) thumb = t.toDataURL('image/jpeg', 0.7); } catch { /* no thumbnail */ }
@@ -3520,7 +3575,9 @@ async function loadSaved(id) {
   }
   const poses = (await kvGet(`poses:${id}`).catch(() => null)) || {};
   for (const f of proj.frames) f.poses = poses[f.id] || {};
+  const paint = (await kvGet(`paint:${id}`).catch(() => null)) || {};
   for (const md of data.models || []) {
+    md.paint = paint[md.id];
     try {
       if (md.kind === 'sample') addSampleModel(md);
       else await addModelFromFiles({ name: md.name, files: md.files }, md);
@@ -3671,6 +3728,7 @@ async function deleteProject(id) {
   try {
     await kvDel(projKey(id));
     await kvDel(`poses:${id}`);
+    await kvDel(`paint:${id}`);
     list = (await projList()).filter((p) => p.id !== id);
     await kvPut(listKey(), list);
   } finally { switching = false; }
@@ -4294,6 +4352,7 @@ const vr = createVR({
   pickRay: (o, d) => { raycaster.set(o, d); pickWithRay(() => openPanel('Scene')); },
   pickSheet: (s) => selectArt([s]),
   isFlat: (o) => o === artPivot,
+  canColor: () => tool === 'camera' && !!selectedModel && partsOf(selectedModel).length > 0,
   unpick: () => { selectCam(null); selectModel(null); selectLight(null); if (selectedArt) selectArt(null); },
   setMode: (m) => { gizmo.setMode(m); if (activeTab === 'Layers') renderLayersPane(); if (activeTab === 'Scene') renderScenePane(); },
   scalePicked: (k) => changePicked((o) => o.scale.multiplyScalar(k)),

@@ -11,7 +11,7 @@ export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
   let items = [], height = 0, dirty = true, roots = [], n = 0, pen = null;
   const watch = new MutationObserver(() => { dirty = true; });
   const scroll = new Map();
-  let key = '';
+  let key = '', jumpTo = null;
 
   function show(k, els) {
     if (k === key && els.length === roots.length && els.every((e, i) => e === roots[i])) return;
@@ -151,6 +151,7 @@ export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
 
   function draw(top, bottom) {
     if (dirty) layout();
+    if (jumpTo) { const it = items.find((i) => i.kind === 'head' && i.t === jumpTo); if (it) scroll.set(key, it.y); jumpTo = null; }
     const max = Math.max(0, height - (bottom - top)), at = Math.min(max, scroll.get(key) || 0);
     scroll.set(key, at);
     // empty space: drag to scroll
@@ -218,6 +219,6 @@ export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
     for (const r of roots) for (const f of r.querySelectorAll('video')) v += Math.floor(f.currentTime * 15);
     return `${key}|${dirty}|${scroll.get(key) || 0}|${v}`;
   }
-  const panel = { show, hide, draw, stamp, drag: null, touch() { dirty = true; }, scrollBy(d) { if (key) scroll.set(key, Math.max(0, (scroll.get(key) || 0) + d)); } };
+  const panel = { show, hide, draw, stamp, drag: null, touch() { dirty = true; }, /** Shows the part of the panel under this heading. */ jump(head) { jumpTo = head; dirty = true; }, scrollBy(d) { if (key) scroll.set(key, Math.max(0, (scroll.get(key) || 0) + d)); } };
   return panel;
 }

@@ -365,7 +365,7 @@ export function createVR(app) {
     const dialog = app.dialog();
     if (dialog) panel.show('dialog', [dialog]); else if (page !== 'quick') panel.show(page, app.pageEls(page));
     const l = activeLayer(), t = app.tool(), msg = performance.now() < noteUntil ? note : '';
-    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, !!app.rig(), boneMode, be?.m.name, !!be?.behind, !!be?.rec, !!be?.wrote, app.people().length, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
+    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, app.canColor(), !!app.rig(), boneMode, be?.m.name, !!be?.behind, !!be?.rec, !!be?.wrote, app.people().length, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
     if (key === menuKey) return;
     menuKey = key; hits = [];
     g.clearRect(0, 0, MW, MH);
@@ -415,7 +415,7 @@ export function createVR(app) {
       row(1078, 84, [{ id: 'be-eyes', label: 'My eyes', on: !be.behind, fn: () => setBehind(false) }, { id: 'be-behind', label: 'From behind', w: 1.2, on: !!be.behind, fn: () => setBehind(true) }, { id: 'be-fit', label: 'Fix my height', w: 1.3, fn: () => { fitSize(); vr.toast('Your height matches again'); } }]);
     } else if (t === 'camera') {
       const mode = (m, label, off) => ({ id: 'g-' + m, label, on: !!got && giz.mode === m, off: !got || off, fn: () => app.setMode(m) });
-      row(978, 84, [mode('translate', 'Move'), mode('rotate', 'Turn'), mode('scale', 'Size', !got?.resize), { id: 'g-less', label: 'Smaller', off: !got?.resize, fn: () => app.scalePicked(1 / 1.15) }, { id: 'g-more', label: 'Bigger', off: !got?.resize, fn: () => app.scalePicked(1.15) }]);
+      row(978, 84, [mode('translate', 'Move'), mode('rotate', 'Turn'), mode('scale', 'Size', !got?.resize), { id: 'g-less', label: 'Smaller', off: !got?.resize, fn: () => app.scalePicked(1 / 1.15) }, { id: 'g-more', label: 'Bigger', off: !got?.resize, fn: () => app.scalePicked(1.15) }, { id: 'g-color', label: 'Color', kind: 'lime', off: !app.canColor(), fn: () => { openPage('Scene'); panel.jump('Model color'); } }]);
       const bone = (id, label) => ({ id: 'b-' + id, label, px: 29, w: 1.15, on: boneMode === id, fn: () => { boneMode = id; app.store('vrBones', id); vr.toast({ pull: 'Pull a hand or foot and the limb follows', turn: 'Grab a dot and turn your hand', move: 'Grab a dot and slide that bone' }[id]); } });
       row(1078, 84, app.rig() ? [bone('pull', 'Pull limb'), bone('turn', 'Turn bone'), bone('move', 'Move bone'), { id: 'b-reset', label: 'Reset pose', px: 29, w: 1.15, fn: () => { app.resetPose(); shadowsDue = 3; } }, { id: 'g-all', label: 'More', px: 29, w: 0.8, fn: () => openPage(got.page) }, { id: 'g-done', label: 'Done', px: 29, w: 0.8, fn: () => app.unpick() }] : got ? [{ id: 'g-left', label: '⟲ 15°', fn: () => app.spinPicked(15) }, { id: 'g-right', label: '⟳ 15°', fn: () => app.spinPicked(-15) },
         ...(got.cam ? [{ id: 'g-hop', label: 'Hop in', kind: 'lime', w: 1.2, fn: () => hopInto(got.cam) }] : []),
