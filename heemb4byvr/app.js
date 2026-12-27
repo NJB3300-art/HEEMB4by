@@ -614,7 +614,7 @@ function hopIn(c) {
   if (gizmo.object === c.obj) gizmo.detach();
   camsVisible(!playing);
   applyCam(camView(c));
-  if (tool !== 'camera') setTool('camera');
+  if (tool !== 'camera' && !vr.active) setTool('camera');
   updateHopUI();
   toast(`Inside ${c.name}: moving the view moves this camera`);
 }
@@ -722,6 +722,7 @@ function syncHoppedCam() {
 }
 /** Frames made from inside a camera remember it; visiting the frame puts you back inside. */
 function hopFromFrame(f) {
+  if (vr.active) return; // in VR you stay where you are until you hop yourself
   const c = f.camId ? sceneCams.find((x) => x.id === f.camId) : null;
   if (c) {
     if (!hopped) editorView = null;
@@ -4264,7 +4265,7 @@ const vr = createVR({
   picked: () => {
     if (tool !== 'camera' || !gizmo.object) return null;
     if (selectedArt) { const l = proj.layers[layerIndex(selectedArt.layerId || selectedArt.sheets[0].layerId)]; return { name: selectedArt.layerId ? l?.name || 'layer' : `drawing on ${l?.name || 'layer'}`, resize: true, page: 'Layers' }; }
-    return { name: (selectedModel || selectedCam || selectedLight)?.name || 'this', resize: !!selectedModel, page: 'Scene' };
+    return { name: (selectedModel || selectedCam || selectedLight)?.name || 'this', resize: !!selectedModel, cam: selectedModel ? null : selectedCam, page: 'Scene' };
   },
   pickRay: (o, d) => { raycaster.set(o, d); pickWithRay(() => openPanel('Scene')); },
   pickSheet: (s) => selectArt([s]),
@@ -4307,13 +4308,22 @@ const vr = createVR({
   sceneMoves: () => proj.env.lapse || models.some((m) => m.rig && proj.frames.some((f) => f.poses[m.id])) || models.some((m) => m.mixer && m.animate),
   // scene cameras: the same ones as Hop in camera / Add camera in the normal app
   camLabel: () => ({ inside: !!hopped, name: hopped?.name || '', count: sceneCams.length }),
+  hoppedCam: () => hopped,
+  aimCamera: (p, q) => { camera.position.copy(p); camera.quaternion.copy(q); camera.updateMatrixWorld(true); },
+  /** After hopping out: lets Undo put the camera back where it was before you moved it. */
+  camMoved: (c, p, q) => {
+    if (!sceneCams.includes(c) || (c.obj.position.distanceTo(p) < 0.02 && c.obj.quaternion.angleTo(q) < 0.02)) return;
+    const p2 = c.obj.position.clone(), q2 = c.obj.quaternion.clone();
+    const put = (a, b) => { if (hopped === c) hopOut(); c.obj.position.copy(a); c.obj.quaternion.copy(b); saveSoon(); };
+    pushUndo('move camera', () => put(p, q), () => put(p2, q2)); saveSoon();
+  },
   nextCam: () => sceneCams[(sceneCams.indexOf(hopped || lastHopped) + 1) % sceneCams.length],
   hopIn: (c, p, q) => {
     c = c || (sceneCams.includes(lastHopped) ? lastHopped : null) || sceneCams[0] || addSceneCam({ p: p.toArray(), q: q.toArray(), fov: camera.fov });
     if (hopped && hopped !== c) hopOut();
     const t = tool;
     hopIn(c); setTool(t); saveSoon();
-    toast(`Inside ${c.name}. "Film from my eyes" moves it.`);
+    toast(`Inside ${c.name}. Look around and move to aim it.`);
   },
   hopOut: () => { const n = hopped?.name; hopOut(); toast(`Out of ${n}`); },
   addCam: (p, q) => { const c = addSceneCam({ p: p.toArray(), q: q.toArray(), fov: camera.fov }); if (!hopped) lastHopped = c; saveSoon(); toast(`${c.name} placed where you're standing`); },

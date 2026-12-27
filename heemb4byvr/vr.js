@@ -96,6 +96,56 @@ export function createVR(app) {
   shot.add(shotLines);
   let shotFov = 0;
 
+  /* ---------- what you see inside a camera: the edges of its picture, with everything outside dimmed */
+  const finder = new THREE.Group();
+  const flat = (color, opacity) => new THREE.MeshBasicMaterial({ color, opacity, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide });
+  const dim = flat('#04121f', 0.62), white = flat('#ffffff', 0.95);
+  const tagC = document.createElement('canvas'); tagC.width = 512; tagC.height = 72;
+  const tagT = new THREE.CanvasTexture(tagC); tagT.colorSpace = THREE.SRGBColorSpace;
+  const tag = new THREE.Mesh(new THREE.PlaneGeometry(1, 72 / 512), new THREE.MeshBasicMaterial({ map: tagT, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
+  let finderKey = '', hopCam = null, hopRel = new THREE.Matrix4(), hopFrom = null;
+  function drawFinder(name, fov) {
+    const key = `${name}|${fov}|${proj.W}x${proj.H}`;
+    if (key === finderKey) return;
+    finderKey = key;
+    for (const m of [...finder.children]) { finder.remove(m); if (m !== tag) m.geometry.dispose(); }
+    const D = 2.5, y = Math.tan(THREE.MathUtils.degToRad(fov) / 2) * D, x = y * proj.W / proj.H, F = 14, t = 0.012;
+    const box = (x0, y0, x1, y1, mat, order) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, y1 - y0), mat); m.position.set((x0 + x1) / 2, (y0 + y1) / 2, -D); m.renderOrder = order; m.frustumCulled = false; finder.add(m); };
+    box(-F, y, F, F, dim, 880); box(-F, -F, F, -y, dim, 880); box(-F, -y, -x, y, dim, 880); box(x, -y, F, y, dim, 880);
+    box(-x, y - t, x, y, white, 881); box(-x, -y, x, -y + t, white, 881); box(-x, -y, -x + t, y, white, 881); box(x - t, -y, x, y, white, 881);
+    box(-0.06, -t / 3, 0.06, t / 3, white, 881); box(-t / 3, -0.06, t / 3, 0.06, white, 881);
+    const c = tagC.getContext('2d'); c.clearRect(0, 0, 512, 72);
+    c.fillStyle = 'rgba(4,18,31,0.75)'; c.beginPath(); c.roundRect(0, 0, 512, 72, 30); c.fill();
+    c.fillStyle = '#ff4d4d'; c.beginPath(); c.arc(40, 36, 14, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.font = '600 38px Hind, "Segoe UI", sans-serif'; c.textBaseline = 'middle'; c.fillText(name, 68, 39, 430);
+    tagT.needsUpdate = true;
+    const w = Math.min(0.9, x * 0.6); tag.scale.set(w, w, 1); tag.position.set(-x + w / 2 + 0.05, y - w * 72 / 1024 - 0.05, -D); tag.renderOrder = 882; finder.add(tag);
+  }
+  const lowest = () => (app.hoppedCam() ? -1e6 : 0); // a camera can sit lower than your head; you follow it down
+  /** Hopping in puts you where the camera is, and from then on it goes where you go. */
+  function rideCamera() {
+    const c = app.hoppedCam();
+    if (c !== hopCam) {
+      if (hopCam && hopFrom) app.camMoved(hopCam, hopFrom.p, hopFrom.q);
+      hopCam = c; hopFrom = null;
+      if (c) {
+        const v = app.shotView(); hopFrom = { p: v.p.clone(), q: v.q.clone() };
+        standAtShot(); eyes();
+        // it starts out exactly as it was, even if it's tipped a little. A steep one straightens up to your eyes.
+        const e = new THREE.Euler().setFromQuaternion(v.q, 'YXZ'), h = new THREE.Euler().setFromQuaternion(headQ, 'YXZ');
+        hopRel = Math.abs(e.x - h.x) < 0.45 ? eyeM().invert().multiply(new THREE.Matrix4().compose(v.p, v.q, new THREE.Vector3(1, 1, 1))) : new THREE.Matrix4();
+        plan = null; skyStamp = '';
+      }
+    }
+    if (!c || app.playing()) return;
+    eyes();
+    const p = new THREE.Vector3(), q = new THREE.Quaternion();
+    eyeM().multiply(hopRel).decompose(p, q, new THREE.Vector3());
+    app.aimCamera(p, q);
+  }
+  const eyeM = () => new THREE.Matrix4().compose(headP, headQ, new THREE.Vector3(1, 1, 1));
+  function eyes() { headM.multiplyMatrices(rig.matrixWorld, headLocal).decompose(headP, headQ, new THREE.Vector3()); }
+
   /* ---------- menu */
   const mc = document.createElement('canvas'); mc.width = MW; mc.height = MH;
   const g = mc.getContext('2d');
@@ -227,21 +277,21 @@ export function createVR(app) {
       { id: 'lv', label: l?.visible ? 'Showing' : 'Hidden', w: 1.2, on: !!l?.visible, fn: () => app.toggleLayer(l) }, { id: 'la', label: '+ Layer', w: 1.2, fn: app.addLayer },
     ]);
     const onto = (id, label, w) => ({ id: 'on-' + id, label, w, on: drawOn === id, fn: () => { drawOn = id; app.store('vrDraw', id); plan = null; } });
-    const got = app.picked(), giz = app.gizmo;
+    const got = app.picked(), giz = app.gizmo, cams = app.camLabel();
     if (t === 'camera') {
       const mode = (m, label, off) => ({ id: 'g-' + m, label, on: !!got && giz.mode === m, off: !got || off, fn: () => app.setMode(m) });
       row(978, 84, [mode('translate', 'Move'), mode('rotate', 'Turn'), mode('scale', 'Size', !got?.resize), { id: 'g-less', label: 'Smaller', off: !got?.resize, fn: () => app.scalePicked(1 / 1.15) }, { id: 'g-more', label: 'Bigger', off: !got?.resize, fn: () => app.scalePicked(1.15) }]);
       const bone = (id, label) => ({ id: 'b-' + id, label, px: 29, w: 1.15, on: boneMode === id, fn: () => { boneMode = id; app.store('vrBones', id); vr.toast({ pull: 'Pull a hand or foot and the limb follows', turn: 'Grab a dot and turn your hand', move: 'Grab a dot and slide that bone' }[id]); } });
       row(1078, 84, app.rig() ? [bone('pull', 'Pull limb'), bone('turn', 'Turn bone'), bone('move', 'Move bone'), { id: 'b-reset', label: 'Reset pose', px: 29, w: 1.15, fn: () => { app.resetPose(); shadowsDue = 3; } }, { id: 'g-all', label: 'More', px: 29, w: 0.8, fn: () => openPage(got.page) }, { id: 'g-done', label: 'Done', px: 29, w: 0.8, fn: () => app.unpick() }] : got ? [{ id: 'g-left', label: '⟲ 15°', fn: () => app.spinPicked(15) }, { id: 'g-right', label: '⟳ 15°', fn: () => app.spinPicked(-15) },
+        ...(got.cam ? [{ id: 'g-hop', label: 'Hop in', kind: 'lime', w: 1.2, fn: () => hopInto(got.cam) }] : []),
         { id: 'g-all', label: `More for ${got.name}`, w: 2, fn: () => openPage(got.page) }, { id: 'g-done', label: 'Done', fn: () => app.unpick() }] : [{ id: 'g-none', label: 'Point at something and pull the trigger to pick it', off: true }]);
     } else { row(978, 84, [onto('world', 'Draw in the scene', 1.5), onto('surface', 'Flat on surfaces', 1.4), onto('board', 'On a board', 1)]);
     row(1078, 84, drawOn !== 'board' ? [{ id: 'here', label: 'Bring drawing to me', w: 1.5, fn: boardHere }, { id: 'fit', label: 'Fit drawing to shot', w: 1.5, fn: boardToShot }, { id: 'sizeit', label: 'Move / size it', w: 1.2, fn: () => { const s = sheet(); s ? app.pickSheet(s) : vr.toast('Nothing drawn on this layer yet'); } }] : [
       { id: 'here', label: 'Bring board to me', w: 1.5, fn: boardHere }, { id: 'fit', label: 'Fit board to shot', w: 1.5, fn: boardToShot }, { id: 'paper', label: 'White paper', w: 1.1, on: whitePaper, fn: () => { whitePaper = !whitePaper; app.store('vrPaper', whitePaper); } },
     ]); }
     row(1178, 84, [
-      { id: 'film', label: 'Film from my eyes', w: 1.5, fn: filmHere }, { id: 'small', label: 'Smaller me', fn: () => resize(1 / 1.5) }, { id: 'big', label: 'Bigger me', fn: () => resize(1.5) }, { id: 'norm', label: 'Normal', w: 0.8, on: Math.abs(rig.scale.x - 1) < 0.02, fn: () => resize(1 / rig.scale.x) },
+      { id: 'film', label: cams.inside ? 'Film this frame from here' : 'Film from my eyes', w: 1.5, fn: filmHere }, { id: 'small', label: 'Smaller me', fn: () => resize(1 / 1.5) }, { id: 'big', label: 'Bigger me', fn: () => resize(1.5) }, { id: 'norm', label: 'Normal', w: 0.8, on: Math.abs(rig.scale.x - 1) < 0.02, fn: () => resize(1 / rig.scale.x) },
     ]);
-    const cams = app.camLabel();
     row(1278, 84, [
       { id: 'hop', label: cams.inside ? `Hop out of ${cams.name}` : 'Hop in camera', w: 1.6, on: cams.inside, fn: () => (cams.inside ? app.hopOut() : hopInto(null)) },
       { id: 'hopnext', label: cams.count > 1 ? 'Next camera' : cams.count ? '1 camera' : 'No cameras yet', w: 1.3, off: cams.count < 2, fn: () => hopInto(app.nextCam()) },
@@ -289,7 +339,10 @@ export function createVR(app) {
     moveBoardTo(new THREE.Matrix4().compose(p, q, new THREE.Vector3(hgt * proj.W / proj.H, hgt, 1)));
   }
   function boardToShot() { moveBoardTo(app.shotMatrix(1.6 * rig.scale.x)); }
-  function filmHere() { app.filmFrom(headP, headQ); vr.toast('This frame is now filmed from your eyes'); }
+  function filmHere() {
+    if (app.hoppedCam()) { const v = app.shotView(); app.filmFrom(v.p.clone(), v.q.clone()); vr.toast('This frame is now filmed from this camera'); return; }
+    app.filmFrom(headP, headQ); vr.toast('This frame is now filmed from your eyes');
+  }
   function resize(k) {
     const s = clamp(rig.scale.x * k, 0.1, 30); k = s / rig.scale.x;
     // grow or shrink around the spot on the floor under your head
@@ -495,7 +548,7 @@ export function createVR(app) {
   }
   const camUnder = (c) => app.camAt(...rayOf(c));
   /** Same as Hop in camera in the normal app: the shot becomes that camera's, and you stand where it is. */
-  function hopInto(sc) { app.hopIn(sc, headP, headQ); standAtShot(); }
+  function hopInto(sc) { app.hopIn(sc, headP, headQ); } // rideCamera does the rest
   function finishStroke() { drawingWith = null; strokeM = null; app.strokeEnd(); plan = null; }
 
   /* ---------- grabbing the board: one grip moves and turns it, two grips resize it */
@@ -541,7 +594,7 @@ export function createVR(app) {
       const mid = a.position.clone().add(b.position).multiplyScalar(0.5 * rig.scale.x).applyQuaternion(rig.quaternion);
       rig.position.copy(A).add(B).multiplyScalar(0.5).sub(mid);
     } else rig.position.add(A).sub(posOf(a));
-    if (app.groundOn()) rig.position.y = Math.max(0, rig.position.y);
+    if (app.groundOn()) rig.position.y = Math.max(lowest(), rig.position.y);
     rig.updateMatrixWorld(true);
   }
   /* ---------- posing: either hand, trigger or grip, takes hold of the joint it points at */
@@ -653,7 +706,7 @@ export function createVR(app) {
     if (walkV.lengthSq() < 1e-6) walkV.set(0, 0, 0);
     if (turnV) turn(turnV * dt);
     rig.position.addScaledVector(walkV, dt); rig.position.y += riseV * dt;
-    if (app.groundOn()) rig.position.y = Math.max(0, rig.position.y);
+    if (app.groundOn()) rig.position.y = Math.max(lowest(), rig.position.y);
     rig.updateMatrixWorld(true);
   }
   function turn(a) {
@@ -669,7 +722,7 @@ export function createVR(app) {
     const v = app.shotView(), yaw = new THREE.Euler().setFromQuaternion(v.q, 'YXZ').y - lyaw;
     rig.quaternion.setFromAxisAngle(UP, yaw);
     rig.position.copy(v.p).sub(lp.multiplyScalar(rig.scale.x).applyQuaternion(rig.quaternion));
-    if (app.groundOn()) rig.position.y = Math.max(0, rig.position.y);
+    if (app.groundOn()) rig.position.y = Math.max(lowest(), rig.position.y);
     rig.updateMatrixWorld(true);
     walkV.set(0, 0, 0); turnV = riseV = 0;
   }
@@ -741,6 +794,7 @@ export function createVR(app) {
     if (world) moveWorld();
     if (grab) moveGrab(dt);
     if (held.size) moveBones(dt);
+    rideCamera();
     app.advance(dt);
     menu.visible = menuOpen;
     if (menuOpen) placeMenu(dt);
@@ -806,7 +860,9 @@ export function createVR(app) {
 
     const v = app.shotView();
     shot.position.copy(v.p); shot.quaternion.copy(v.q);
-    shot.visible = !playing && v.p.distanceTo(headP) > 0.7 * rig.scale.x;
+    finder.visible = !!hopCam && !playing;
+    if (finder.visible) { drawFinder(hopCam.name, v.fov); finder.position.copy(v.p); finder.quaternion.copy(v.q); finder.scale.setScalar(rig.scale.x); }
+    shot.visible = !playing && !hopCam && v.p.distanceTo(headP) > 0.7 * rig.scale.x;
     app.showCams(headP, 0.6 * rig.scale.x); // hide the one you're standing in
     if (v.fov !== shotFov) {
       shotFov = v.fov;
@@ -839,7 +895,7 @@ export function createVR(app) {
   vr.land = () => { if (!app.groundOn()) return; rig.position.y = 0; rig.updateMatrixWorld(true); headP.y = Math.min(headP.y, 1.6 * rig.scale.x); };
   vr.holding = () => held.size > 0;
   vr.repaint = () => { panel.touch(); menuKey = ''; };
-  vr.things = [rig, board, menu, shot, skyBox, joints.group];
+  vr.things = [rig, board, menu, shot, skyBox, joints.group, finder];
   /** A spot in front of you, facing you. */
   vr.inFront = (dist, down = 0) => {
     const y = new THREE.Euler().setFromQuaternion(headQ, 'YXZ').y, q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, y, 0));
@@ -855,7 +911,7 @@ export function createVR(app) {
       placed = false; menuKey = ''; menu.userData.set = false; last = performance.now();
       live.material.map = new THREE.CanvasTexture(app.previewCanvas);
       live.material.map.colorSpace = THREE.SRGBColorSpace; live.material.needsUpdate = true;
-      scene.add(rig, board, menu, shot, skyBox, joints.group);
+      scene.add(rig, board, menu, shot, skyBox, joints.group, finder); hopCam = hopFrom = null;
       menuOpen = true; projKey = ''; plan = strokeM = lastSheet = null; openPage('quick'); skyStamp = ''; frameNo = 0; lastFrame = -1;
       oldShadowAuto = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
       app.gizmo.camera = cam;
@@ -882,7 +938,9 @@ export function createVR(app) {
       renderer.setAnimationLoop(null);
       renderer.xr.enabled = false;
       renderer.shadowMap.autoUpdate = oldShadowAuto;
-      scene.remove(rig, board, menu, shot, skyBox, joints.group); panel.hide();
+      if (hopCam && hopFrom) app.camMoved(hopCam, hopFrom.p, hopFrom.q);
+      hopCam = hopFrom = null;
+      scene.remove(rig, board, menu, shot, skyBox, joints.group, finder); panel.hide();
       live.material.map?.dispose(); live.material.map = null;
       skyRound?.dispose(); skyRound = null;
       app.after();
