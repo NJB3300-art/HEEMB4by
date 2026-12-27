@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { createPanel } from './vrpanel.js';
 import { createJoints, holdBone } from './poser.js';
+import { createAvatar } from './avatar.js';
 
 const MW = 1024, MH = 1576;       // menu picture, in pixels
 const MENU_W = 0.36;              // menu width, in metres
@@ -121,6 +122,136 @@ export function createVR(app) {
     tagT.needsUpdate = true;
     const w = Math.min(0.9, x * 0.6); tag.scale.set(w, w, 1); tag.position.set(-x + w / 2 + 0.05, y - w * 72 / 1024 - 0.05, -D); tag.renderOrder = 882; finder.add(tag);
   }
+  /* ---------- hop in model: you are the character. See avatar.js for how your moves become its moves. */
+  let be = null;
+  const BEHIND = 2.4;
+  const flatDir = (q) => { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(q).setY(0); return f.lengthSq() > 0.01 ? f.normalize() : new THREE.Vector3(0, 0, -1).applyQuaternion(rig.quaternion).setY(0).normalize(); };
+  function beModel(m) {
+    if (be) return;
+    m = m || app.pickedModel() || app.people().map((x) => ({ x, d: x.root.position.distanceTo(headP) })).sort((a, b) => a.d - b.d)[0]?.x;
+    if (!m) { vr.toast('Import a character with bones first (Files tab)'); return; }
+    if (app.playing()) app.stop();
+    if (app.hoppedCam()) app.hopOut();
+    if (app.tool() === 'camera') app.setTool('brush');
+    const { was, base } = app.beStart(m);
+    let me = null;
+    try { me = createAvatar(m.rig, m.root, base); } catch (e) { console.warn('hop in', e); }
+    if (!me) { app.beStop(m, was, false); vr.toast(`Can't tell which bones are ${m.name}'s head and hands`); return; }
+    be = { m, me, was, size: rig.scale.x, behind: null, rec: null, wrote: false, kept: false, floor: me.start.floor, tallFor: 0 };
+    fitSize();
+    // your eyes go where its eyes are, looking the way it looks
+    const s = me.start, lyaw = new THREE.Euler().setFromRotationMatrix(headLocal, 'YXZ').y, lp = new THREE.Vector3().setFromMatrixPosition(headLocal);
+    rig.quaternion.setFromAxisAngle(UP, s.yaw - lyaw);
+    rig.position.copy(s.p).sub(lp.multiplyScalar(rig.scale.x).applyQuaternion(rig.quaternion)).setY(be.floor);
+    rig.updateMatrixWorld(true); eyes();
+    walkV.set(0, 0, 0); turnV = riseV = 0; plan = null;
+    vr.toast(`You are ${m.name}. Move your head and hands, walk with the stick.`);
+  }
+  /** Makes your own eye height match the character's, whether you're standing or sitting. */
+  function fitSize() {
+    const h = Math.max(0.6, new THREE.Vector3().setFromMatrixPosition(headLocal).y), k = be.me.eye / h;
+    const lp = new THREE.Vector3().setFromMatrixPosition(headLocal), at = headP.clone();
+    rig.scale.setScalar(clamp(k, 0.02, 60));
+    rig.position.copy(at).sub(lp.multiplyScalar(rig.scale.x).applyQuaternion(rig.quaternion)).setY(be.floor);
+    rig.updateMatrixWorld(true); eyes();
+  }
+  function setBehind(on) {
+    if (!be || !!be.behind === on) return;
+    if (on) {
+      const f = flatDir(headQ).multiplyScalar(BEHIND * be.me.size);
+      rig.position.sub(f); be.behind = f.clone().applyQuaternion(rig.quaternion.clone().invert());
+    } else { rig.position.add(ahead()); be.behind = null; }
+    rig.updateMatrixWorld(true); eyes();
+  }
+  /** From behind, the character stands this far in front of you. */
+  const ahead = () => (be?.behind ? be.behind.clone().applyQuaternion(rig.quaternion) : new THREE.Vector3());
+  function leaveModel(watch = false) {
+    if (!be) return;
+    if (be.rec) stopRecord(false);
+    const { m, me, was, wrote, kept, first } = be, back = me.at, k = be.size, behind = !!be.behind;
+    be.gone = true; showHead(true);
+    if (app.people().includes(m)) app.beStop(m, was, !wrote && !kept);
+    be = null;
+    // step back so you can see it
+    const from = watch && first ? new THREE.Vector3(first[4], 0, first[6]) : back.p.clone();
+    const dir = watch || behind ? null : flatDir(headQ).negate();
+    rig.scale.setScalar(k); rig.updateMatrixWorld(true); eyes();
+    if (dir || watch) {
+      const f = new THREE.Vector3(0, 0, -1).applyAxisAngle(UP, watch && wrote ? wrote.yaw : back.yaw), away = watch ? f.multiplyScalar(3.6 * me.size) : dir.multiplyScalar(1.7 * me.size);
+      const eye = from.clone().add(away), lyaw = new THREE.Euler().setFromRotationMatrix(headLocal, 'YXZ').y, lp = new THREE.Vector3().setFromMatrixPosition(headLocal);
+      const see = from.clone().sub(eye).setY(0).normalize();
+      rig.quaternion.setFromAxisAngle(UP, Math.atan2(-see.x, -see.z) - lyaw);
+      const floorY = rig.position.y; rig.position.copy(eye).sub(lp.multiplyScalar(k).applyQuaternion(rig.quaternion)).setY(floorY);
+    }
+    rig.updateMatrixWorld(true); eyes(); walkV.set(0, 0, 0); turnV = riseV = 0; plan = null; shadowsDue = 3;
+    if (!menuOpen) toggleMenu();
+    if (watch) app.play(); else vr.toast(`Out of ${m.name}`);
+  }
+  const showHead = (on) => be?.me.head.scale.copy(on ? be.headScale || be.me.head.scale : (be.headScale ||= be.me.head.scale.clone(), new THREE.Vector3(1e-4, 1e-4, 1e-4)));
+  /* recording: the character's pose is kept for every frame that goes by, at the project's own speed */
+  const MAX_REC = 60; // seconds
+  function startRecord() {
+    if (!be || be.rec) return;
+    if (be.wrote && be.wrote.from !== proj.current) app.showFrame(be.wrote.from);
+    be.rec = { from: proj.current, poses: [], at: -3, said: 9 };
+    if (menuOpen) toggleMenu();
+  }
+  function stopRecord(show = true) {
+    const r = be?.rec; if (!r) return;
+    be.rec = null;
+    if (r.poses.length > 1) {
+      const last = be.wrote; // recording again replaces the last take
+      be.wrote = { from: r.from, yaw: r.yaw }; be.first = r.poses[0][be.m.rig.length];
+      be.wrote.take = app.beRecord(be.m, be.was, r.from, r.poses, last?.from === r.from ? last.take : null);
+      vr.toast(`Recorded ${r.poses.length} frames. Press Watch it to see it.`);
+    } else vr.toast('Nothing recorded');
+    if (show && !menuOpen) toggleMenu();
+  }
+  function recordTick(dt) {
+    const r = be.rec; if (!r) return;
+    r.at += dt;
+    if (r.at < 0) { const s = Math.ceil(-r.at); if (s !== r.said) { r.said = s; for (const c of ctrls) buzz(c, 0.5, 40); } return; }
+    if (!r.poses.length) { for (const c of ctrls) buzz(c, 0.9, 140); r.yaw = be.me.at.yaw; }
+    const want = Math.floor(r.at * app.fps()) + 1;
+    if (r.poses.length < want) { const pose = app.beSnapshot(be.m); while (r.poses.length < want) r.poses.push(pose); app.showFrame(r.from + r.poses.length - 1); }
+    if (r.at > MAX_REC) stopRecord();
+  }
+  /** Runs once per picture: your head and hands go in, the character's pose comes out. */
+  function beTick(dt) {
+    if (!be) return;
+    if (!app.people().includes(be.m)) { be = null; rig.scale.setScalar(1); return; } // it was deleted or hidden
+    const by = ahead(), hands = [null, null];
+    for (const c of ctrls) {
+      const h = c.userData.handed; if (!c.userData.src || (h !== 'left' && h !== 'right')) continue;
+      const p = new THREE.Vector3(), q = new THREE.Quaternion(); c.matrixWorld.decompose(p, q, new THREE.Vector3());
+      p.add(new THREE.Vector3(0, -0.01, c.userData.src.hand ? 0.02 : 0.07).multiplyScalar(rig.scale.x).applyQuaternion(q)).add(by); // your wrist is a little behind the controller
+      hands[h === 'left' ? 0 : 1] = { p, q };
+    }
+    be.me.update(dt, { p: headP.clone().add(by), q: headQ.clone() }, hands);
+    // started out sitting and stood up? then your size is measured again
+    be.tallFor = headP.y - be.floor > be.me.eye * 1.1 ? be.tallFor + dt : 0;
+    if (be.tallFor > 1.2) { be.tallFor = 0; fitSize(); }
+    recordTick(dt);
+    if (frameNo % 2 === 0) shadowsDue = Math.max(1, shadowsDue);
+  }
+
+  /* a small sign in front of you while recording */
+  const signC = document.createElement('canvas'); signC.width = 384; signC.height = 128;
+  const signT = new THREE.CanvasTexture(signC); signT.colorSpace = THREE.SRGBColorSpace;
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.12), new THREE.MeshBasicMaterial({ map: signT, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
+  sign.renderOrder = 890; sign.visible = false; cam.add(sign); sign.position.set(0, 0.27, -1);
+  let signKey = '';
+  function drawSign() {
+    const r = be?.rec; sign.visible = !!r; if (!r) return;
+    const t = r.at < 0 ? String(Math.ceil(-r.at)) : `REC ${Math.floor(r.at / 60)}:${String(Math.floor(r.at % 60)).padStart(2, '0')}`;
+    if (t === signKey) return; signKey = t;
+    const c = signC.getContext('2d'); c.clearRect(0, 0, 384, 128);
+    c.fillStyle = 'rgba(4,18,31,0.72)'; c.beginPath(); c.roundRect(0, 0, 384, 128, 56); c.fill();
+    c.font = `700 ${r.at < 0 ? 92 : 58}px Hind, "Segoe UI", sans-serif`; c.textBaseline = 'middle'; c.textAlign = 'center'; c.fillStyle = '#fff';
+    if (r.at >= 0) { c.fillStyle = '#ff4d4d'; c.beginPath(); c.arc(56, 62, 20, 0, 7); c.fill(); c.fillStyle = '#fff'; }
+    c.fillText(t, r.at < 0 ? 192 : 218, 70); signT.needsUpdate = true;
+  }
+
   const lowest = () => (app.hoppedCam() ? -1e6 : 0); // a camera can sit lower than your head; you follow it down
   /** Hopping in puts you where the camera is, and from then on it goes where you go. */
   function rideCamera() {
@@ -234,7 +365,7 @@ export function createVR(app) {
     const dialog = app.dialog();
     if (dialog) panel.show('dialog', [dialog]); else if (page !== 'quick') panel.show(page, app.pageEls(page));
     const l = activeLayer(), t = app.tool(), msg = performance.now() < noteUntil ? note : '';
-    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, !!app.rig(), boneMode, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
+    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, !!app.rig(), boneMode, be?.m.name, !!be?.behind, !!be?.rec, !!be?.wrote, app.people().length, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
     if (key === menuKey) return;
     menuKey = key; hits = [];
     g.clearRect(0, 0, MW, MH);
@@ -278,7 +409,11 @@ export function createVR(app) {
     ]);
     const onto = (id, label, w) => ({ id: 'on-' + id, label, w, on: drawOn === id, fn: () => { drawOn = id; app.store('vrDraw', id); plan = null; } });
     const got = app.picked(), giz = app.gizmo, cams = app.camLabel();
-    if (t === 'camera') {
+    if (be) {
+      row(978, 84, [be.rec ? { id: 'be-rec', label: '■ Stop recording', kind: 'lime', w: 1.6, fn: () => stopRecord() } : { id: 'be-rec', label: '● Record', kind: 'lime', w: 1.6, fn: startRecord },
+        { id: 'be-watch', label: 'Watch it', w: 1.1, off: !be.wrote || !!be.rec, fn: () => leaveModel(true) }, { id: 'be-keep', label: 'Save this pose', w: 1.4, off: !!be.rec, fn: () => { app.beKeep(be.m, be.was); be.kept = true; vr.toast(`Pose saved on frame ${proj.current + 1}`); } }]);
+      row(1078, 84, [{ id: 'be-eyes', label: 'My eyes', on: !be.behind, fn: () => setBehind(false) }, { id: 'be-behind', label: 'From behind', w: 1.2, on: !!be.behind, fn: () => setBehind(true) }, { id: 'be-fit', label: 'Fix my height', w: 1.3, fn: () => { fitSize(); vr.toast('Your height matches again'); } }]);
+    } else if (t === 'camera') {
       const mode = (m, label, off) => ({ id: 'g-' + m, label, on: !!got && giz.mode === m, off: !got || off, fn: () => app.setMode(m) });
       row(978, 84, [mode('translate', 'Move'), mode('rotate', 'Turn'), mode('scale', 'Size', !got?.resize), { id: 'g-less', label: 'Smaller', off: !got?.resize, fn: () => app.scalePicked(1 / 1.15) }, { id: 'g-more', label: 'Bigger', off: !got?.resize, fn: () => app.scalePicked(1.15) }]);
       const bone = (id, label) => ({ id: 'b-' + id, label, px: 29, w: 1.15, on: boneMode === id, fn: () => { boneMode = id; app.store('vrBones', id); vr.toast({ pull: 'Pull a hand or foot and the limb follows', turn: 'Grab a dot and turn your hand', move: 'Grab a dot and slide that bone' }[id]); } });
@@ -290,18 +425,20 @@ export function createVR(app) {
       { id: 'here', label: 'Bring board to me', w: 1.5, fn: boardHere }, { id: 'fit', label: 'Fit board to shot', w: 1.5, fn: boardToShot }, { id: 'paper', label: 'White paper', w: 1.1, on: whitePaper, fn: () => { whitePaper = !whitePaper; app.store('vrPaper', whitePaper); } },
     ]); }
     row(1178, 84, [
-      { id: 'film', label: cams.inside ? 'Film this frame from here' : 'Film from my eyes', w: 1.5, fn: filmHere }, { id: 'small', label: 'Smaller me', fn: () => resize(1 / 1.5) }, { id: 'big', label: 'Bigger me', fn: () => resize(1.5) }, { id: 'norm', label: 'Normal', w: 0.8, on: Math.abs(rig.scale.x - 1) < 0.02, fn: () => resize(1 / rig.scale.x) },
+      { id: 'film', label: cams.inside ? 'Film this frame from here' : 'Film from my eyes', w: 1.5, fn: filmHere }, { id: 'small', label: 'Smaller me', off: !!be, fn: () => resize(1 / 1.5) }, { id: 'big', label: 'Bigger me', off: !!be, fn: () => resize(1.5) }, { id: 'norm', label: 'Normal', w: 0.8, off: !!be, on: !be && Math.abs(rig.scale.x - 1) < 0.02, fn: () => resize(1 / rig.scale.x) },
     ]);
     row(1278, 84, [
-      { id: 'hop', label: cams.inside ? `Hop out of ${cams.name}` : 'Hop in camera', w: 1.6, on: cams.inside, fn: () => (cams.inside ? app.hopOut() : hopInto(null)) },
-      { id: 'hopnext', label: cams.count > 1 ? 'Next camera' : cams.count ? '1 camera' : 'No cameras yet', w: 1.3, off: cams.count < 2, fn: () => hopInto(app.nextCam()) },
-      { id: 'newcam', label: '+ Camera here', w: 1.3, fn: () => app.addCam(headP, headQ) },
+      { id: 'hop', label: cams.inside ? `Hop out of ${cams.name}` : 'Hop in camera', w: 1.4, px: 30, off: !!be, on: cams.inside, fn: () => (cams.inside ? app.hopOut() : hopInto(null)) },
+      { id: 'hopnext', label: cams.count > 1 ? 'Next camera' : cams.count ? '1 camera' : 'No cameras', w: 1.1, px: 30, off: cams.count < 2 || !!be, fn: () => hopInto(app.nextCam()) },
+      { id: 'newcam', label: '+ Camera here', w: 1.2, px: 30, fn: () => app.addCam(headP, headQ) },
+      { id: 'bemodel', label: be ? 'Hop out of model' : 'Hop in model', w: 1.5, px: 30, kind: 'lime', off: !be && !app.people().length, on: !!be, fn: () => (be ? leaveModel() : beModel(null)) },
     ]);
     row(1378, 84, [
       { id: 'swap', label: `Drawing hand: ${hand}`, w: 1.5, fn: () => { hand = hand === 'right' ? 'left' : 'right'; app.store('vrHand', hand); } }, { id: 'turn', label: smoothTurn ? 'Turning: smooth' : 'Turning: steps', w: 1.4, fn: () => { smoothTurn = !smoothTurn; app.store('vrTurn', smoothTurn ? 'smooth' : 'steps'); } }, { id: 'exit', label: 'Exit VR', w: 0.9, fn: exit },
     ]);
     font(29, msg ? 700 : 500); g.fillStyle = '#0a4d86'; g.textAlign = 'center';
     if (msg) g.fillText(msg, MW / 2, 1512, MW - 80);
+    else if (be) { g.fillText('Your head and hands move the character. Walking stick: walk', MW / 2, 1494, MW - 80); g.fillText('A: record / stop   ·   Hop out when you want to draw or pose by hand', MW / 2, 1534, MW - 80); }
     else { g.fillText('Trigger: draw   ·   Grip: grab your drawing or the world, both grips: size and turn it', MW / 2, 1494, MW - 80); g.fillText('Sticks: walk, turn, up / down   ·   A undo   ·   X / Y frames   ·   ☰ hide this', MW / 2, 1534, MW - 80); }
     mtex.needsUpdate = true;
   }
@@ -473,7 +610,7 @@ export function createVR(app) {
       if (hit) { if (!hit.quiet) buzz(c); if (hit.drag || hit.late) pressing = { c, id: hit.id, late: hit.late, y: m.y }; if (!hit.late) hit.fn(m.x, m.y, true); shadowsDue = 3; }
       return;
     }
-    if (app.playing() || grab) return;
+    if (app.playing() || grab || be) return;
     if (app.tool() === 'camera') { // Select: drag a handle, or pick what you point at
       gizAim(c, 'pointerHover');
       if (takeHandle(c)) return;
@@ -565,6 +702,7 @@ export function createVR(app) {
         if (!giz.object) app.pickRay(...rayOf(c));                       // nothing picked yet: pick up what you point at
       }
     }
+    if (be) return; // your hands are the character's hands now
     if (world) { world.hands.push(c); buzz(c); holdWorld(); return; }
     const free = !grab && !app.grabTarget() && drawOn !== 'board' && !(isPen(c) && !app.playing() && spot(c, true).s);
     if (free) { world = { hands: [c] }; buzz(c); holdWorld(); return; } // nothing under the pen: grab the world itself
@@ -678,7 +816,7 @@ export function createVR(app) {
       const st = stick(c), pen = c.userData.handed === hand, busy = grab?.hands.includes(c) || !!world || held.has(c);
       if (!pen && !busy && (st.x || st.y)) {
         const yaw = new THREE.Euler().setFromQuaternion(headQ, 'YXZ').y;
-        wantWalk.set(st.x, 0, st.y).applyAxisAngle(UP, yaw).multiplyScalar(app.walkSpeed() * rig.scale.x);
+        wantWalk.set(st.x, 0, st.y).applyAxisAngle(UP, yaw).multiplyScalar(be ? app.walkSpeed() / 2.6 * 1.45 * be.me.size : app.walkSpeed() * rig.scale.x);
       }
       const onMenu = pen && !busy && aimMenu(c)?.inside;
       if (onMenu) { if (st.y) panel.scrollBy(st.y * dt * 1600); snapReady = false; }
@@ -691,11 +829,12 @@ export function createVR(app) {
           if (Math.abs(st.x) > 0.7 && snapReady) { turn(-Math.sign(st.x) * Math.PI / 6); snapReady = false; }
           if (Math.abs(st.x) < 0.35) snapReady = true;
         }
-        if (st.y && Math.abs(st.y) > Math.abs(st.x)) wantRise = -st.y * 2 * rig.scale.x;
+        if (st.y && !be && Math.abs(st.y) > Math.abs(st.x)) wantRise = -st.y * 2 * rig.scale.x;
       }
       const b4 = pressed(c, 4), b5 = pressed(c, 5), b3 = pressed(c, 3), b7 = pressed(c, 7);
       if (b7 || (b3 && !pen)) { buzz(c); toggleMenu(); } // the three-lines button, or click the walking stick
       if (drawingWith || held.size) continue;
+      if (be) { if (b4 && pen) { buzz(c); be.rec ? stopRecord() : startRecord(); } continue; }
       if (b4) { buzz(c); pen ? app.undo() : app.step(-1); }
       if (b5) { buzz(c); pen ? app.redo() : app.step(1); }
     }
@@ -706,12 +845,14 @@ export function createVR(app) {
     if (walkV.lengthSq() < 1e-6) walkV.set(0, 0, 0);
     if (turnV) turn(turnV * dt);
     rig.position.addScaledVector(walkV, dt); rig.position.y += riseV * dt;
-    if (app.groundOn()) rig.position.y = Math.max(lowest(), rig.position.y);
+    if (be) rig.position.y = be.floor;
+    else if (app.groundOn()) rig.position.y = Math.max(lowest(), rig.position.y);
     rig.updateMatrixWorld(true);
   }
   function turn(a) {
     const up = new THREE.Vector3(0, 1, 0);
-    rig.position.sub(headP).applyAxisAngle(up, a).add(headP);
+    const mid = headP.clone().add(ahead()); // from behind, you circle around the character
+    rig.position.sub(mid).applyAxisAngle(up, a).add(mid);
     rig.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(up, a));
   }
 
@@ -787,15 +928,17 @@ export function createVR(app) {
     if (!proj.frames[proj.current]) { renderer.render(scene, cam); return; } // a project is being opened
     if (projKey !== app.projKey()) {
       // a different project: its own picture size, its own shot
+      be = null;
       if (projKey) { live.material.map.dispose(); plan = strokeM = lastSheet = null; shotFov = 0; standAtShot(); boardM.copy(app.shotMatrix(1.6)); skyStamp = ''; frameNo = 0; readHead(frame); }
       projKey = app.projKey();
     }
-    controls(dt);
+    controls(dt); eyes();
     if (world) moveWorld();
     if (grab) moveGrab(dt);
     if (held.size) moveBones(dt);
     rideCamera();
     app.advance(dt);
+    beTick(dt); drawSign();
     menu.visible = menuOpen;
     if (menuOpen) placeMenu(dt);
 
@@ -806,9 +949,10 @@ export function createVR(app) {
       const u = c.userData, pen = isPen(c);
       u.ray.visible = pen && !!u.src; u.tip.visible = u.body.visible = !!u.src && !u.src.hand;
       u.tip.material.color.set(app.tool() === 'eraser' ? '#ff9ecb' : pen ? brush.color : '#9fd8ff');
+      if (be) { u.tip.visible = u.body.visible = !!be.behind && !!u.src && !u.src.hand; u.ray.visible = pen && !!u.src && !!aimMenu(c)?.inside; }
       if (!pen || !u.src) continue;
       let len = 3 * rig.scale.x;
-      const m = drawingWith === c ? null : aimMenu(c), sel = app.tool() === 'camera', b = playing || grab || world || sel || m?.inside ? null : aimBoard(c);
+      const m = drawingWith === c ? null : aimMenu(c), sel = app.tool() === 'camera', b = playing || grab || world || sel || be || m?.inside ? null : aimBoard(c);
       if (b) onto = b.m;
       if (pressing?.c === c && pressing.late && m) {
         hover = pressing.id;
@@ -830,7 +974,7 @@ export function createVR(app) {
         if (gizDrag === c) moveHandle(c); else if (!m?.inside) gizAim(c, 'pointerHover'); else app.gizmo.axis = null;
         if (app.gizmo.object && (app.gizmo.axis || gizDrag)) len = Math.max(0.2, app.gizmo.worldPosition.distanceTo(posOf(c)));
       }
-      const sc = !sel && !playing && !drawingWith && !m?.inside && (!b?.inside || (drawOn !== 'board' && !b.s)) ? camUnder(c) : null;
+      const sc = !be && !sel && !playing && !drawingWith && !m?.inside && (!b?.inside || (drawOn !== 'board' && !b.s)) ? camUnder(c) : null;
       if (sc) { len = sc.dist; ring.visible = false; }
       u.ray.material.color.set(sc ? '#ffd23f' : '#ffffff');
       u.ray.scale.z = len / rig.scale.x;
@@ -882,7 +1026,9 @@ export function createVR(app) {
     const parts = app.skyParts(), vis = parts.map((c) => c.visible), bg = scene.background;
     for (const c of parts) c.visible = false;
     scene.background = null;
+    if (be && !be.behind) showHead(false); // from inside, its face would be in your eyes
     renderer.render(scene, cam);
+    if (be && !be.behind) showHead(true);
     parts.forEach((c, i) => { c.visible = vis[i]; }); scene.background = bg;
   }
 
@@ -929,6 +1075,7 @@ export function createVR(app) {
     session = null;
     if (drawingWith) finishStroke();
     dropHandle(); world = null;
+    if (be) leaveModel();
     for (const c of [...held.keys()]) dropBone(c);
     for (const c of [...(grab?.hands || [])]) release(c);
     pressing = null; btnWas.clear();

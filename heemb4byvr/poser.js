@@ -3,8 +3,8 @@
 import * as THREE from 'three';
 
 const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
-const SKIP = /twist|roll|nub|helper|pole|_ik|ik_|ctrl|(^|[_:.-])end$|_end|headtop/i;
-const SMALL = /thumb|index|middle|ring|pinky|little|finger|toe|eye|jaw|tongue|lip|brow|lid|cheek|hair|ear/i;
+export const SKIP = /twist|roll|nub|helper|pole|_ik|ik_|ctrl|(^|[_:.-])end$|_end|headtop/i;
+export const SMALL = /thumb|index|middle|ring|pinky|little|finger|toe|eye|jaw|tongue|lip|brow|lid|cheek|hair|(?<!for)ear/i; // (a forearm is not an ear)
 
 /** Lists the bones of a model, or null if it has none. */
 export function findBones(object) {

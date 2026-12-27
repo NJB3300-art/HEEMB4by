@@ -89,7 +89,7 @@ orbit.addEventListener('change', markInteract);
 orbit.update();
 
 const gizmo = new TransformControls(camera, renderer.domElement);
-gizmo.addEventListener('dragging-changed', (e) => { orbit.enabled = !e.value && camMode === 'orbit' && !viewLocked; if (!e.value) { saveSoon(); markAllThumbs(); } });
+gizmo.addEventListener('dragging-changed', (e) => { orbit.enabled = !e.value && camMode === 'orbit' && !viewLocked; if (!e.value) { keepPlace(selectedModel); saveSoon(); markAllThumbs(); } });
 scene.add(gizmo);
 
 /* ---------- sky, time of day, sun & moon */
@@ -449,6 +449,7 @@ function setModelTimes(frameIndex) {
   if (proj.env.lapse) applyEnv(timeAt(frameIndex));
   const t = frameIndex / proj.fps;
   for (const m of models) {
+    if (m.live) continue; // someone is inside it right now
     if (m.mixer) {
       if (m.posed && m.animate) { setClip(m, m.clip); m.posed = false; } // hand the bones back to the animation
       if (m.animate) m.mixer.setTime(t % Math.max(0.0001, m.clips[m.clip].duration));
@@ -459,6 +460,7 @@ function setModelTimes(frameIndex) {
       if (pose || m.posed) { writePose(m.rig, pose || basePose(m)); refreshSkin(m.root); }
       else basePose(m);
       m.posed = !!pose;
+      putPlace(m, pose?.[m.rig.length]);
     }
   }
 }
@@ -475,9 +477,26 @@ function basePose(m) {
   }
   return m.base;
 }
+/* A performance also remembers where the character stands: one extra entry at the end of the pose.
+   Characters that never walked anywhere don't have it, and stay where they were put. */
+const r5 = (n) => Math.round(n * 1e5) / 1e5;
+const placeOf = (m) => [...m.root.quaternion.toArray(), ...m.root.position.toArray()].map(r5);
+const fullPose = (m) => (m.placed ? [...readPose(m.rig), placeOf(m)] : readPose(m.rig));
+function putPlace(m, at) {
+  if (at) {
+    if (!m.placed) { m.home = getTransform(m.root); m.placed = true; }
+    m.root.quaternion.set(at[0], at[1], at[2], at[3]); m.root.position.set(at[4], at[5], at[6]);
+  } else if (m.placed) { m.placed = false; m.root.position.fromArray(m.home.p); m.root.rotation.set(...m.home.r); }
+}
+/** Moving a character by hand on a frame where it has its own place changes the place on that frame. */
+function keepPlace(m) {
+  if (!m?.rig || !m.placed || m.live || !proj.frames.length) return;
+  const pose = poseAt(m, proj.current);
+  if (pose) curFrame().poses[m.id] = [...pose.slice(0, m.rig.length), placeOf(m)];
+}
 /** Remembers how a character stands now as its pose from this frame on. */
 function keepPose(m, label = 'pose') {
-  const f = curFrame(), was = f.poses[m.id] || null, animated = m.animate, now = readPose(m.rig);
+  const f = curFrame(), was = f.poses[m.id] || null, animated = m.animate, now = fullPose(m);
   const put = (pose, anim) => { if (pose) f.poses[m.id] = pose; else delete f.poses[m.id]; m.animate = anim; setModelTimes(proj.current); markAllThumbs(); saveSoon(); if (activeTab === 'Scene') renderScenePane(); };
   put(now, false);
   pushUndo(label, () => put(was, animated), () => put(now, false));
@@ -1828,6 +1847,11 @@ function addInbetweens(n) {
   const added = [], posed = models.filter((m) => m.rig && !m.animate && poseAt(m, i) !== poseAt(m, i + 1)).map((m) => [m.id, poseAt(m, i) || basePose(m), poseAt(m, i + 1)]);
   const tweenCam = proj.frames[i].camId === proj.frames[i + 1].camId ? proj.frames[i].camId : null;
   for (let k = 1; k <= n; k++) added.push(newFrame(lerpCam(a, b, k / (n + 1)), tweenCam));
+  for (const p of posed) { // if it only has a place of its own on one of the two, the other one is where it normally stands
+    const m = models.find((x) => x.id === p[0]), L = m.rig.length, h = m.placed ? m.home : getTransform(m.root);
+    const at = [...new THREE.Quaternion().setFromEuler(new THREE.Euler(...h.r)).toArray(), ...h.p].map(r5);
+    if (!!p[1][L] !== !!p[2][L]) for (const k of [1, 2]) if (!p[k][L]) p[k] = [...p[k], at];
+  }
   added.forEach((f, k) => { for (const [id, from, to] of posed) f.poses[id] = mixPose(from, to, (k + 1) / (n + 1)); }); // characters move smoothly too
   proj.frames.splice(i + 1, 0, ...added);
   pushUndo('in-betweens', () => { proj.frames.splice(i + 1, n); goTo(i); rebuildStrip(); },
@@ -3433,7 +3457,7 @@ async function saveNow() {
       lights: lights.map((L) => ({ id: L.id, type: L.type, name: L.name, on: L.on, color: L.color, intensity: L.intensity, distance: L.distance, angle: L.angle, penumbra: L.penumbra, width: L.width, height: L.height, shadow: L.shadow, transform: getTransform(L.root) })),
       lightIconsOn,
       conesOn,
-      models: models.map((m) => ({ id: m.id, kind: m.kind, name: m.name, files: m.files, visible: m.visible, animate: m.animate, clip: m.clip, transform: getTransform(m.root), inner: m.kind === 'file' ? getTransform(m.inner) : null })),
+      models: models.map((m) => ({ id: m.id, kind: m.kind, name: m.name, files: m.files, visible: m.visible, animate: m.animate, clip: m.clip, transform: m.placed ? { ...m.home, s: m.root.scale.toArray() } : getTransform(m.root), inner: m.kind === 'file' ? getTransform(m.inner) : null })),
     };
     if (!proj.id) proj.id = uid();
     const list = await projList();
@@ -4305,6 +4329,42 @@ const vr = createVR({
   },
   poseEnd: () => { const m = selectedModel; if (!m?.rig) return; if (m.wasAnimated) { m.wasAnimated = false; const now = readPose(m.rig); m.animate = true; writePose(m.rig, now); } keepPose(m); refreshSkin(m.root); },
   resetPose: () => { const m = selectedModel; if (!m?.rig) return; m.animate = false; writePose(m.rig, basePose(m)); keepPose(m, 'reset pose'); },
+  // hop in model
+  people: () => models.filter((m) => m.rig && m.visible),
+  pickedModel: () => (selectedModel?.rig ? selectedModel : null),
+  beStart: (m) => {
+    selectModel(null);
+    const was = { animate: m.animate };
+    m.animate = false; basePose(m);
+    if (!m.placed) { m.home = getTransform(m.root); m.placed = true; was.home = true; }
+    m.live = true;
+    return { was, base: m.base };
+  },
+  beSnapshot: (m) => fullPose(m),
+  /** Hopping out. keep: leave it standing as it is, on this frame. */
+  beStop: (m, was, keep) => {
+    m.live = false;
+    if (keep) { const now = readPose(m.rig); m.animate = was.animate; writePose(m.rig, now); keepPose(m, 'hop in model'); } else { m.posed = true; setModelTimes(proj.current); }
+    refreshSkin(m.root); markAllThumbs(); saveSoon();
+  },
+  beKeep: (m, was) => { m.live = false; const a = m.animate; m.animate = was.animate; const now = readPose(m.rig); keepPose(m, 'pose'); m.animate = a; writePose(m.rig, now); was.animate = false; m.live = true; },
+  /** Writes a recording onto the timeline from frame `from`, adding frames at the end if it needs more. */
+  beRecord: (m, was, from, poses, again) => {
+    const before = proj.frames, end = from + poses.length;
+    if (again) proj.frames = before.filter((f, i) => i < end || !again.added.includes(f) || f.sheets.length); // the last take was longer
+    const kept = proj.frames, old = before.map((f) => f.poses[m.id] || null), cam = proj.frames[proj.frames.length - 1], wasAnimated = was.animate;
+    const added = [];
+    while (from + poses.length > proj.frames.length + added.length) added.push(newFrame({ ...cam.cam, p: [...cam.cam.p], q: [...cam.cam.q] }, cam.camId));
+    const put = () => { proj.frames = [...kept, ...added]; if (again) again.used.forEach((f) => { delete f.poses[m.id]; }); poses.forEach((p, k) => { proj.frames[from + k].poses[m.id] = p; }); m.animate = false; done(); };
+    const undo = () => { added.forEach((f) => { delete f.poses[m.id]; }); proj.frames = [...before]; old.forEach((p, k) => { if (p) before[k].poses[m.id] = p; else delete before[k].poses[m.id]; }); m.animate = wasAnimated; done(); };
+    const done = () => { goTo(Math.min(from, proj.frames.length - 1), false); rebuildStrip(); markAllThumbs(); saveSoon(); };
+    put(); was.animate = false;
+    pushUndo('recording', undo, put);
+    return { added: [...added, ...(again?.added || [])], used: proj.frames.slice(from, end) };
+  },
+  fps: () => proj.fps, frameCount: () => proj.frames.length,
+  showFrame: (i) => { if (i < proj.frames.length && i !== proj.current) goTo(i, false); },
+  play: () => { if (!playing) startPlay(); }, stop: () => { if (playing) stopPlay(); },
   sceneMoves: () => proj.env.lapse || models.some((m) => m.rig && proj.frames.some((f) => f.poses[m.id])) || models.some((m) => m.mixer && m.animate),
   // scene cameras: the same ones as Hop in camera / Add camera in the normal app
   camLabel: () => ({ inside: !!hopped, name: hopped?.name || '', count: sceneCams.length }),
