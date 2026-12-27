@@ -3666,7 +3666,7 @@ async function saveNow() {
     await idb('readwrite', (s) => s.put(data, projKey(proj.id)));
     // poses live next to the project, so opening it in the regular app can't lose them
     await kvPut(`paint:${proj.id}`, Object.fromEntries(models.filter((m) => Object.keys(m.paint).length).map((m) => [m.id, m.paint])));
-    await kvPut(`mouth:${proj.id}`, Object.fromEntries(models.filter((m) => m.mouth?.gain !== undefined).map((m) => [m.id, m.mouth])));
+    await kvPut(`mouth:${proj.id}`, Object.fromEntries(models.filter((m) => m.mouth?.gain !== undefined || m.mouth?.lock).map((m) => [m.id, m.mouth])));
     await kvPut(`poses:${proj.id}`, Object.fromEntries(proj.frames.filter((f) => Object.keys(f.poses).length).map((f) => [f.id, f.poses])));
     let thumb = null;
     try { const t = proj.frames[0]?.thumb; if (t && t.width) thumb = t.toDataURL('image/jpeg', 0.7); } catch { /* no thumbnail */ }
@@ -4701,12 +4701,15 @@ const vr = createVR({
   pickedModel: () => (selectedModel?.rig && !(selectedModel.rider !== undefined && (toast(`${friendName(selectedModel.rider)} is in ${selectedModel.name}`), true)) ? selectedModel : null),
   beStart: (m) => {
     selectModel(null);
-    const was = { animate: m.animate };
+    const was = { animate: m.animate }, now = { bones: readPose(m.rig), p: m.root.position.clone(), q: m.root.quaternion.clone() }; // how it's posed right now
     m.animate = false; basePose(m);
     if (!m.placed) { m.home = getTransform(m.root); m.placed = true; was.home = true; }
     m.live = true;
-    return { was, base: m.base };
+    return { was, base: m.base, now };
   },
+  /** A character with a locked pose keeps it when you hop in. Remembered with the project. */
+  poseLocked: (m = selectedModel) => !!m?.mouth?.lock,
+  setPoseLock: (m, on) => { m = m || selectedModel; if (!m) return; const { lock, ...rest } = m.mouth || {}; m.mouth = on ? { ...rest, lock: true } : rest; saveSoon(); },
   beSnapshot: (m) => fullPose(m),
   /** Hopping out. keep: leave it standing as it is, on this frame. */
   beStop: (m, was, keep) => {

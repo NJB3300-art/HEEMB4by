@@ -133,7 +133,7 @@ export function createVR(app) {
     if (app.playing()) app.stop();
     if (app.hoppedCam()) app.hopOut();
     if (app.tool() === 'camera') app.setTool('brush');
-    const { was, base } = app.beStart(m);
+    const { was, base, now } = app.beStart(m);
     let me = null;
     try { me = createAvatar(m.rig, m.root, base); } catch (e) { console.warn('hop in', e); }
     if (!me) { app.beStop(m, was, false); vr.toast(`Can't tell which bones are ${m.name}'s head and hands`); return; }
@@ -145,7 +145,42 @@ export function createVR(app) {
     rig.position.copy(s.p).sub(lp.multiplyScalar(rig.scale.x).applyQuaternion(rig.quaternion)).setY(be.floor);
     rig.updateMatrixWorld(true); eyes();
     walkV.set(0, 0, 0); turnV = riseV = 0; plan = null;
+    if (app.poseLocked(m)) {
+      be.lock = be.lockIn = true; me.lockTo(now.bones, now.p, now.q); sitIn();
+      vr.toast(`${m.name}'s pose is locked. Your head is free. Double-click a trigger to free that arm.`); return;
+    }
     vr.toast(`You are ${m.name}. Move your head and hands, walk with the stick.`);
+  }
+  /** Puts your eyes where a locked character's eyes are, however it's sitting, standing or lying. After that the view is yours. */
+  function sitIn() {
+    const e = be.me.eyeSpot(), lp = new THREE.Vector3().setFromMatrixPosition(headLocal), lyaw = new THREE.Euler().setFromRotationMatrix(headLocal, 'YXZ').y;
+    rig.scale.setScalar(clamp(be.me.eye / (lp.y < 1.35 ? 1.6 : lp.y), 0.02, 60)); // sitting in a chair? then your arms still count as a grown person's
+    rig.quaternion.setFromAxisAngle(UP, e.yaw - lyaw);
+    rig.position.copy(e.p).sub(lp.multiplyScalar(rig.scale.x).applyQuaternion(rig.quaternion));
+    if (be.behind) rig.position.sub(ahead());
+    be.y = rig.position.y; walkV.set(0, 0, 0); turnV = riseV = 0;
+    rig.updateMatrixWorld(true); eyes();
+  }
+  function setLock(on) {
+    if (!be || !!be.lock === on) return;
+    app.setPoseLock(be.m, on); be.free = [false, false]; be.lockIn = false;
+    if (on) {
+      const s = app.beSnapshot(be.m); be.lock = true; be.y = rig.position.y;
+      be.me.lockTo(s, be.m.root.position, be.m.root.quaternion);
+      vr.toast('Locked just like this. Your head is free. Double-click a trigger to free that arm.');
+    } else {
+      be.lock = false; be.me.unlock(new THREE.Euler().setFromQuaternion(headQ, 'YXZ').y);
+      rig.position.y = be.floor; rig.updateMatrixWorld(true); eyes(); fitSize();
+      vr.toast('Unlocked. Your whole body moves again.');
+    }
+  }
+  /** Double-clicking a trigger lets that arm go, or sends it back to the pose. */
+  function armClick(c) {
+    const k = { left: 0, right: 1 }[c.userData.handed], now = performance.now(); if (k === undefined || !be.lock) return;
+    const twice = now - (be.click?.[k] || -1e9) < 450; (be.click ||= [])[k] = twice ? -1e9 : now;
+    if (!twice) return;
+    (be.free ||= [false, false])[k] = !be.free[k]; buzz(c, 0.8, 90);
+    vr.toast(`${k ? 'Right' : 'Left'} arm ${be.free[k] ? 'is free. Double-click again to put it back' : 'is back in the pose'}`);
   }
   /** Makes your own eye height match the character's, whether you're standing or sitting. */
   function fitSize() {
@@ -169,8 +204,8 @@ export function createVR(app) {
     if (!be) return;
     if (be.rec) stopRecord(false);
     const { m, me, was, wrote, kept, first } = be, back = me.at, k = be.size, behind = !!be.behind;
-    be.gone = true; showHead(true);
-    if (app.people().includes(m)) app.beStop(m, was, !wrote && !kept);
+    be.gone = true; showHead(true); if (be.lock) rig.position.y = be.floor;
+    if (app.people().includes(m)) app.beStop(m, was, !wrote && !kept && !be.lockIn); // a locked pose stays the pose you made
     be = null;
     // step back so you can see it
     const from = watch && first ? new THREE.Vector3(first[4], 0, first[6]) : back.p.clone();
@@ -270,9 +305,10 @@ export function createVR(app) {
       p.add(new THREE.Vector3(0, -0.01, c.userData.src.hand ? 0.02 : 0.07).multiplyScalar(rig.scale.x).applyQuaternion(q)).add(by); // your wrist is a little behind the controller
       hands[h === 'left' ? 0 : 1] = { p, q };
     }
-    be.me.update(dt, { p: headP.clone().add(by), q: headQ.clone() }, hands);
+    if (be.lock) be.me.hold(dt, { q: headQ.clone() }, hands, be.free || [false, false]);
+    else be.me.update(dt, { p: headP.clone().add(by), q: headQ.clone() }, hands);
     // started out sitting and stood up? then your size is measured again
-    be.tallFor = headP.y - be.floor > be.me.eye * 1.1 ? be.tallFor + dt : 0;
+    be.tallFor = !be.lock && headP.y - be.floor > be.me.eye * 1.1 ? be.tallFor + dt : 0;
     if (be.tallFor > 1.2) { be.tallFor = 0; fitSize(); }
     recordTick(dt);
     if (be) app.beTalk(be.m);
@@ -409,7 +445,7 @@ export function createVR(app) {
     const dialog = app.dialog();
     if (dialog) panel.show('dialog', [dialog]); else if (page !== 'quick') panel.show(page, app.pageEls(page));
     const l = activeLayer(), t = app.tool(), msg = performance.now() < noteUntil ? note : '';
-    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, app.canColor(), app.canTalk(), voiceOn, app.friendsInfo(), app.recAll(), !!app.rig(), boneMode, be?.m.name, !!be?.behind, !!be?.rec, !!be?.wrote, app.people().length, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
+    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, app.canColor(), app.canTalk(), voiceOn, app.friendsInfo(), app.recAll(), !!be?.lock, app.poseLocked(), !!app.rig(), boneMode, be?.m.name, !!be?.behind, !!be?.rec, !!be?.wrote, app.people().length, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
     if (key === menuKey) return;
     menuKey = key; hits = [];
     g.clearRect(0, 0, MW, MH);
@@ -457,12 +493,12 @@ export function createVR(app) {
       row(978, 84, [be.rec ? { id: 'be-rec', label: '■ Stop recording', kind: 'lime', w: 1.6, fn: () => stopRecord() } : { id: 'be-rec', label: '● Record', kind: 'lime', w: 1.6, fn: startRecord },
         ...(app.recTogether() ? [{ id: 'be-all', label: app.recAll() ? 'Records: everyone' : 'Records: just me', px: 28, w: 1.6, on: app.recAll(), off: !!be.rec, fn: () => app.setRecAll(!app.recAll()) }] : []),
         { id: 'be-watch', label: 'Watch it', w: 1.1, off: !be.wrote || !!be.rec, fn: () => leaveModel(true) }, { id: 'be-keep', label: 'Save this pose', w: 1.4, off: !!be.rec, fn: () => { app.beKeep(be.m, be.was); be.kept = true; vr.toast(`Pose saved on frame ${proj.current + 1}`); } }]);
-      row(1078, 84, [{ id: 'be-eyes', label: 'My eyes', on: !be.behind, fn: () => setBehind(false) }, { id: 'be-behind', label: 'From behind', w: 1.2, on: !!be.behind, fn: () => setBehind(true) }, { id: 'be-voice', label: voiceOn ? 'My voice: on' : 'My voice: off', w: 1.3, on: voiceOn, off: !!be.rec, fn: () => { voiceOn = !voiceOn; app.store('vrVoice', voiceOn); vr.toast(voiceOn ? 'Your voice gets recorded with your moves' : 'Only your moves get recorded. Lines that are already there play along.'); } }, { id: 'be-fit', label: 'Fix my height', w: 1.3, fn: () => { fitSize(); vr.toast('Your height matches again'); } }]);
+      row(1078, 84, [{ id: 'be-eyes', label: 'My eyes', on: !be.behind, fn: () => setBehind(false) }, { id: 'be-behind', label: 'From behind', w: 1.2, on: !!be.behind, fn: () => setBehind(true) }, { id: 'be-lock', label: be.lock ? 'Pose locked' : 'Lock pose', w: 1.2, on: !!be.lock, off: !!be.rec, fn: () => setLock(!be.lock) }, { id: 'be-voice', label: voiceOn ? 'My voice: on' : 'My voice: off', w: 1.3, on: voiceOn, off: !!be.rec, fn: () => { voiceOn = !voiceOn; app.store('vrVoice', voiceOn); vr.toast(voiceOn ? 'Your voice gets recorded with your moves' : 'Only your moves get recorded. Lines that are already there play along.'); } }, { id: 'be-fit', label: 'Fix my height', w: 1.3, fn: () => { be.lock ? sitIn() : fitSize(); vr.toast('Your height matches again'); } }]);
     } else if (t === 'camera') {
       const mode = (m, label, off) => ({ id: 'g-' + m, label, on: !!got && giz.mode === m, off: !got || off, fn: () => app.setMode(m) });
       row(978, 84, [mode('translate', 'Move'), mode('rotate', 'Turn'), mode('scale', 'Size', !got?.resize), { id: 'g-less', label: 'Smaller', off: !got?.resize, fn: () => app.scalePicked(1 / 1.15) }, { id: 'g-more', label: 'Bigger', off: !got?.resize, fn: () => app.scalePicked(1.15) }, { id: 'g-color', label: 'Color', kind: 'lime', off: !app.canColor(), fn: () => { openPage('Scene'); panel.jump('Model color'); } }, { id: 'g-voice', label: 'Voice', kind: 'lime', off: !app.canTalk(), fn: () => { openPage('Scene'); panel.jump('Voice'); } }]);
       const bone = (id, label) => ({ id: 'b-' + id, label, px: 29, w: 1.15, on: boneMode === id, fn: () => { boneMode = id; app.store('vrBones', id); vr.toast({ pull: 'Pull a hand or foot and the limb follows', turn: 'Grab a dot and turn your hand', move: 'Grab a dot and slide that bone' }[id]); } });
-      row(1078, 84, app.rig() ? [bone('pull', 'Pull limb'), bone('turn', 'Turn bone'), bone('move', 'Move bone'), { id: 'b-reset', label: 'Reset pose', px: 29, w: 1.15, fn: () => { app.resetPose(); shadowsDue = 3; } }, { id: 'g-all', label: 'More', px: 29, w: 0.8, fn: () => openPage(got.page) }, { id: 'g-done', label: 'Done', px: 29, w: 0.8, fn: () => app.unpick() }] : got ? [{ id: 'g-left', label: '⟲ 15°', fn: () => app.spinPicked(15) }, { id: 'g-right', label: '⟳ 15°', fn: () => app.spinPicked(-15) },
+      row(1078, 84, app.rig() ? [bone('pull', 'Pull limb'), bone('turn', 'Turn bone'), bone('move', 'Move bone'), { id: 'b-reset', label: 'Reset pose', px: 29, w: 1.15, fn: () => { app.resetPose(); shadowsDue = 3; } }, { id: 'b-lock', label: app.poseLocked() ? 'Locked' : 'Lock pose', px: 29, w: 1.1, kind: 'lime', on: app.poseLocked(), fn: () => { const on = !app.poseLocked(); app.setPoseLock(null, on); vr.toast(on ? 'Pose locked. When you hop in, the body stays like this.' : 'Pose unlocked'); } }, { id: 'g-all', label: 'More', px: 29, w: 0.8, fn: () => openPage(got.page) }, { id: 'g-done', label: 'Done', px: 29, w: 0.8, fn: () => app.unpick() }] : got ? [{ id: 'g-left', label: '⟲ 15°', fn: () => app.spinPicked(15) }, { id: 'g-right', label: '⟳ 15°', fn: () => app.spinPicked(-15) },
         ...(got.cam ? [{ id: 'g-hop', label: 'Hop in', kind: 'lime', w: 1.2, fn: () => hopInto(got.cam) }] : []),
         { id: 'g-all', label: `More for ${got.name}`, w: 2, fn: () => openPage(got.page) }, { id: 'g-done', label: 'Done', fn: () => app.unpick() }] : [{ id: 'g-none', label: 'Point at something and pull the trigger to pick it', off: true }]);
     } else { row(978, 84, [onto('world', 'Draw in the scene', 1.5), onto('surface', 'Flat on surfaces', 1.4), onto('board', 'On a board', 1)]);
@@ -648,6 +684,7 @@ export function createVR(app) {
   function press(c) {
     if (!vr.active || drawingWith || held.has(c)) return;
     if (!(isPen(c) && aimMenu(c)?.inside) && grabBone(c)) return;
+    if (be && !(isPen(c) && aimMenu(c)?.inside)) { armClick(c); return; }
     if (!isPen(c)) return;
     const m = aimMenu(c);
     if (m?.inside) {
@@ -854,6 +891,7 @@ export function createVR(app) {
     return now && !was;
   }
   const UP = new THREE.Vector3(0, 1, 0), TURN_SPEED = THREE.MathUtils.degToRad(110);
+  let toldLock = 0;
   function controls(dt) {
     const wantWalk = new THREE.Vector3(); let wantTurn = 0, wantRise = 0;
     for (const c of ctrls) {
@@ -871,7 +909,7 @@ export function createVR(app) {
           const push = Math.max(0, (Math.abs(st.x) - DEAD) / (1 - DEAD));
           if (Math.abs(st.x) >= Math.abs(st.y)) wantTurn = -Math.sign(st.x) * push ** 1.5 * TURN_SPEED;
         } else {
-          if (Math.abs(st.x) > 0.7 && snapReady) { turn(-Math.sign(st.x) * Math.PI / 6); snapReady = false; }
+          if (Math.abs(st.x) > 0.7 && snapReady && !be?.lock) { turn(-Math.sign(st.x) * Math.PI / 6); snapReady = false; }
           if (Math.abs(st.x) < 0.35) snapReady = true;
         }
         if (st.y && !be && Math.abs(st.y) > Math.abs(st.x)) wantRise = -st.y * 2 * rig.scale.x;
@@ -883,6 +921,10 @@ export function createVR(app) {
       if (b4) { buzz(c); pen ? app.undo() : app.step(-1); }
       if (b5) { buzz(c); pen ? app.redo() : app.step(1); }
     }
+    if (be?.lock) {
+      if ((wantWalk.lengthSq() || wantTurn) && performance.now() - toldLock > 5000) { toldLock = performance.now(); vr.toast('The pose is locked. Turn off Lock pose in the menu to walk.'); }
+      wantWalk.set(0, 0, 0); wantTurn = 0;
+    }
     // speed up and slow down gently, so nothing jerks
     const ease = 1 - Math.exp(-dt * 12);
     walkV.lerp(wantWalk, ease); turnV += (wantTurn - turnV) * ease; riseV += (wantRise - riseV) * ease;
@@ -890,7 +932,7 @@ export function createVR(app) {
     if (walkV.lengthSq() < 1e-6) walkV.set(0, 0, 0);
     if (turnV) turn(turnV * dt);
     rig.position.addScaledVector(walkV, dt); rig.position.y += riseV * dt;
-    if (be) rig.position.y = be.floor;
+    if (be) rig.position.y = be.lock ? be.y : be.floor;
     else if (app.groundOn()) rig.position.y = Math.max(lowest(), rig.position.y);
     rig.updateMatrixWorld(true);
   }

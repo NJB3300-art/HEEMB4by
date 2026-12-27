@@ -191,6 +191,7 @@ export function createAvatar(rig, root, base) {
       if (by) feet?.forEach((f) => { f.p.add(by); f.from?.add(by); });
     } else if (dt > 0) vel.lerp(C0.clone().sub(lastC).divideScalar(dt), 1 - Math.exp(-dt * 9));
     lastC = C0.clone();
+    if (fresh) { fresh = false; feet?.forEach((f, k) => { f.p.copy(spotOf(legs[k])); f.yaw = yaw; f.t = 1; f.lift = f.roll = 0; f.from = null; }); }
     const speed = vel.length();
     moving = speed > (moving ? 0.14 : 0.3) * size;
     const lag = C0.distanceTo(C); // small leans keep the feet where they are; a real step takes them along
@@ -235,12 +236,21 @@ export function createAvatar(rig, root, base) {
         q = F.multiply(l.handF.clone().invert()).multiply(N[l.h].q);
       } else to = sh.clone().addScaledVector(rt, l.side * 0.1 * leg).addScaledVector(UP, -(l.a + l.b) * 0.96).addScaledVector(fwd, 0.05 * leg);
       to.addScaledVector(fwd, swing * low * leg * 0.17).addScaledVector(UP, Math.abs(swing) * low * leg * 0.025);
+      bendArm(l, to, q, fwd, rt, UP);
+    });
+
+    legsAndFeet(fwd, rt, drop);
+    return { speed, moving };
+  }
+  /** Puts a hand somewhere: the shoulder, elbow and wrist work out the rest. */
+  function bendArm(l, to, q, fwd, rt, up) {
+      const sh = posOf(B(l.u));
       if (l.collar >= 0) { // a far reach brings the shoulder along
         const c = B(l.collar), cp = posOf(c), far = clamp((to.distanceTo(sh) / (l.a + l.b) - 0.88) / 0.3, 0, 1);
         const lift = clamp((to.y - sh.y) / (l.a + l.b), 0, 1) * 0.3; // and so does lifting an arm up high
         if (far || lift) setTurn(c, Q().slerp(Q().setFromUnitVectors(sh.clone().sub(cp).normalize(), to.clone().sub(cp).normalize()), Math.max(far * 0.4, lift * 0.6)).multiply(turnOf(c)));
       }
-      const pole = rt.clone().multiplyScalar(l.side * 0.45).addScaledVector(UP, -0.75).addScaledVector(fwd, -0.55);
+      const pole = rt.clone().multiplyScalar(l.side * 0.45).addScaledVector(up, -0.75).addScaledVector(fwd, -0.55);
       const r = reach(l, to, pole);
       const plain = r.midQ.clone().multiply(N[l.m].q.clone().invert()).multiply(N[l.h].q);
       if (!q) { q = frame(r.axis, fwd).multiply(l.handF.clone().invert()).multiply(N[l.h].q); }
@@ -249,9 +259,8 @@ export function createAvatar(rig, root, base) {
       const tw = near(2 * Math.atan2(rel.x * r.axis.x + rel.y * r.axis.y + rel.z * r.axis.z, rel.w));
       setTurn(B(l.m), Q().setFromAxisAngle(r.axis, clamp(tw, -2, 2) * 0.5).multiply(r.midQ));
       setTurn(B(l.h), q);
-    });
-
-    /* legs */
+  }
+  function legsAndFeet(fwd, rt, drop) {
     legs?.forEach((l, k) => {
       const f = feet[k], fq = yawQ(f.yaw), ff = V(0, 0, -1).applyQuaternion(fq), fr = V(1, 0, 0).applyQuaternion(fq);
       const roll = Q().setFromAxisAngle(fr, -f.roll);
@@ -263,13 +272,50 @@ export function createAvatar(rig, root, base) {
       setTurn(B(l.h), roll.clone().multiply(fq).multiply(N[l.h].q));
       if (l.toe !== undefined && f.roll > 0) setTurn(B(l.toe), fq.clone().multiply(N[l.toe].q)); // toes stay flat on the floor
     });
-    return { speed, moving };
+  }
+
+  /* ---------- a locked pose: the body stays exactly as it was posed. Only the head follows yours,
+     and an arm that was let go. */
+  let lock = null, loose = [0, 0];
+  const delta = (i) => turnOf(B(i)).multiply(N[i].q.clone().invert()); // how far a bone is turned from standing straight, facing -z
+  const chestOf = () => (body.spine.length ? body.spine[Math.max(0, body.spine.length - (body.neck >= 0 ? 2 : 1))] : rig.hips);
+  function still0() { writePose(rig, lock.bones); root.position.copy(lock.p); root.quaternion.copy(lock.q); root.updateMatrixWorld(true); }
+  function lockTo(bones, p, q) {
+    lock = { bones, p: p.clone(), q: q.clone() }; loose = [0, 0]; still0();
+    C.copy(posOf(hips)).setY(floor); const y = yawOf(delta(chestOf())); if (y !== null) yaw = y;
+  }
+  function unlock(y) {
+    if (!lock) return; lock = null; lastC = null; vel.set(0, 0, 0); moving = false; gait = 0; if (y !== null && y !== undefined) yaw = y;
+    fresh = true;
+  }
+  let fresh = false;
+  /** Where the locked character's eyes are and which way it looks. */
+  function eyeSpot() { still0(); const t = delta(body.head); return { p: posOf(B(body.head)).add(eyeOff.clone().applyQuaternion(t)), yaw: yawOf(t) ?? yaw }; }
+  /** free: [left, right], which arms were let go. */
+  function hold(dt, head, hands, free) {
+    still0();
+    const hb = B(body.head), kept = turnOf(hb), want = head.q.clone().multiply(N[body.head].q);
+    const far = kept.angleTo(want), MOST = 1.45; if (far > MOST) want.copy(kept.clone().slerp(want, MOST / far)); // no neck turns all the way around
+    if (body.neck >= 0) { const nk = B(body.neck); setTurn(nk, Q().slerp(want.clone().multiply(kept.invert()), 0.35).multiply(turnOf(nk))); }
+    setTurn(hb, want);
+    const D = delta(chestOf()), fwd = V(0, 0, -1).applyQuaternion(D), rt = V(1, 0, 0).applyQuaternion(D), up = V(0, 1, 0).applyQuaternion(D);
+    arms.forEach((l, k) => {
+      const go = free[k] && hands[k] ? 1 : 0;
+      loose[k] = clamp(loose[k] + (go ? 1 : -1) * dt / 0.3, 0, 1);
+      if (go) lock['h' + k] = hands[k]; const hnd = hands[k] || lock['h' + k];
+      if (!loose[k] || !hnd) return;
+      const list = [l.collar, l.u, l.m, l.h].filter((i) => i >= 0), was = list.map((i) => B(i).quaternion.clone());
+      const F = frame(V(0, 0, -1).applyQuaternion(hnd.q), V(0, 1, 0).applyQuaternion(hnd.q));
+      bendArm(l, hnd.p.clone(), F.multiply(l.handF.clone().invert()).multiply(N[l.h].q), fwd, rt, up);
+      const e = ease(loose[k]); if (e < 1) list.forEach((i, j) => { B(i).quaternion.copy(was[j].slerp(B(i).quaternion.clone(), e)); });
+      B(list[0]).updateMatrixWorld(true);
+    });
   }
   function writeNeutral() { rig.forEach(({ bone }, i) => { bone.quaternion.copy(N[i].l); bone.position.copy(N[i].lp); }); }
   const toParent = (p) => (root.parent ? root.parent.worldToLocal(p) : p);
 
   return {
-    body, update, tall, eye: eye.y, leg, size, head: B(body.head), full: !!legs,
+    body, update, hold, lockTo, unlock, eyeSpot, get locked() { return !!lock; }, tall, eye: eye.y, leg, size, head: B(body.head), full: !!legs,
     /** Where its eyes are and which way it looks, for putting you in there. */
     get start() { return { p: eye.clone().applyQuaternion(yawQ(look)).add(at0), yaw: look, floor: floor0 }; },
     get at() { return { p: C.clone(), yaw }; },
