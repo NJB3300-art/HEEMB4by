@@ -208,7 +208,7 @@ export function createVR(app) {
       be.wrote.take = app.beRecord(be.m, be.was, r.from, r.poses, last?.from === r.from ? last.take : null, take);
       vr.toast(r.voice && !take ? "Recorded your moves, but I didn't hear a voice" : `Recorded ${take ? 'your moves and voice' : `${r.poses.length} frames`}. Press Watch it to see it.`);
     } else vr.toast('Nothing recorded');
-    if (show && !menuOpen) toggleMenu();
+    if (show) { openPage('quick'); if (!menuOpen) toggleMenu(); } // Watch it is right there
   }
   function recordTick(dt) {
     const r = be.rec; if (!r || r.wait) return;
@@ -429,7 +429,7 @@ export function createVR(app) {
       { id: 'here', label: 'Bring board to me', w: 1.5, fn: boardHere }, { id: 'fit', label: 'Fit board to shot', w: 1.5, fn: boardToShot }, { id: 'paper', label: 'White paper', w: 1.1, on: whitePaper, fn: () => { whitePaper = !whitePaper; app.store('vrPaper', whitePaper); } },
     ]); }
     row(1178, 84, [
-      { id: 'film', label: cams.inside ? 'Film this frame from here' : 'Film from my eyes', w: 1.5, fn: filmHere }, { id: 'small', label: 'Smaller me', off: !!be, fn: () => resize(1 / 1.5) }, { id: 'big', label: 'Bigger me', off: !!be, fn: () => resize(1.5) }, { id: 'norm', label: 'Normal', w: 0.8, off: !!be, on: !be && Math.abs(rig.scale.x - 1) < 0.02, fn: () => resize(1 / rig.scale.x) },
+      { id: 'film', label: cams.films ? 'This camera is filming' : cams.inside ? 'Film this shot from here' : 'Film from my eyes', on: !!cams.films, w: 1.5, fn: filmHere }, { id: 'small', label: 'Smaller me', off: !!be, fn: () => resize(1 / 1.5) }, { id: 'big', label: 'Bigger me', off: !!be, fn: () => resize(1.5) }, { id: 'norm', label: 'Normal', w: 0.8, off: !!be, on: !be && Math.abs(rig.scale.x - 1) < 0.02, fn: () => resize(1 / rig.scale.x) },
     ]);
     row(1278, 84, [
       { id: 'hop', label: cams.inside ? `Hop out of ${cams.name}` : 'Hop in camera', w: 1.4, px: 30, off: !!be, on: cams.inside, fn: () => (cams.inside ? app.hopOut() : hopInto(null)) },
@@ -481,8 +481,8 @@ export function createVR(app) {
   }
   function boardToShot() { moveBoardTo(app.shotMatrix(1.6 * rig.scale.x)); }
   function filmHere() {
-    if (app.hoppedCam()) { const v = app.shotView(); app.filmFrom(v.p.clone(), v.q.clone()); vr.toast('This frame is now filmed from this camera'); return; }
-    app.filmFrom(headP, headQ); vr.toast('This frame is now filmed from your eyes');
+    if (app.hoppedCam()) { const v = app.shotView(); app.filmFrom(v.p.clone(), v.q.clone()); return; }
+    app.filmFrom(headP, headQ);
   }
   function resize(k) {
     const s = clamp(rig.scale.x * k, 0.1, 30); k = s / rig.scale.x;
@@ -1010,7 +1010,7 @@ export function createVR(app) {
     shot.position.copy(v.p); shot.quaternion.copy(v.q);
     finder.visible = !!hopCam && !playing;
     if (finder.visible) { drawFinder(hopCam.name, v.fov); finder.position.copy(v.p); finder.quaternion.copy(v.q); finder.scale.setScalar(rig.scale.x); }
-    shot.visible = !playing && !hopCam && v.p.distanceTo(headP) > 0.7 * rig.scale.x;
+    shot.visible = !playing && !hopCam && app.shotFree() && v.p.distanceTo(headP) > 0.7 * rig.scale.x;
     app.showCams(headP, 0.6 * rig.scale.x); // hide the one you're standing in
     if (v.fov !== shotFov) {
       shotFov = v.fov;
@@ -1044,6 +1044,7 @@ export function createVR(app) {
   /** Puts your feet on the ground, so you can look a character in the eye. */
   vr.land = () => { if (!app.groundOn()) return; rig.position.y = 0; rig.updateMatrixWorld(true); headP.y = Math.min(headP.y, 1.6 * rig.scale.x); };
   vr.holding = () => held.size > 0;
+  vr.nearCam = (o, d) => app.camAt(o, d)?.cam;
   vr.repaint = () => { panel.touch(); menuKey = ''; };
   vr.things = [rig, board, menu, shot, skyBox, joints.group, finder];
   /** A spot in front of you, facing you. */
