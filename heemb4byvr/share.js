@@ -180,6 +180,7 @@ export function createShare(A) {
   /** Puts in everything that came. Runs between pictures, never in the middle of one. */
   function drain() {
     if (!inbox.length) return;
+    if (loaded) { order('frames', proj.frames.map((x) => x.id)); order('layers', proj.layers.map((x) => x.id)); } // anything you added a moment ago is spoken for first
     const list = inbox; inbox = []; const what = {};
     for (const [m, bins] of list) {
       if (m.t === 'set') {

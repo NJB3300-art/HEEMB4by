@@ -64,9 +64,11 @@ function makeLink(conn, on) {
   /** Newest news only: if the line is backed up, this one is skipped. */
   link.sendLive = (buf) => { if (link.live.readyState === 'open' && link.live.bufferedAmount < 12000) { try { link.live.send(buf); } catch { /* closing */ } } };
   link.close = () => { if (link.closed) return; link.closed = true; clearInterval(beat); on.gone(link); setTimeout(() => conn.close(), 60); };
+  let beatAt = performance.now();
   const beat = setInterval(() => {
+    const now = performance.now(); if (now - beatAt > 3000) link.heard = now; beatAt = now; // this headset was the one that paused, so give the line a fresh chance
     const b = new DataView(new ArrayBuffer(9)); b.setUint8(0, 1); b.setFloat64(1, performance.now()); link.sendLive(b.buffer);
-    if (performance.now() - link.heard > 12000 || pc.connectionState === 'failed') link.close();
+    if (performance.now() - link.heard > 15000 || pc.connectionState === 'failed') link.close();
   }, 1000);
   conn.on('close', link.close); conn.on('error', link.close);
   return link;
@@ -138,7 +140,7 @@ export function createNet(hooks) {
     if (peer.disconnected && !peer.destroyed) { try { peer.reconnect(); } catch { /* next try */ } }
     const conn = peer.connect(PREFIX + net.code, { reliable: true, serialization: 'raw', metadata: { name: hooks.name(), token: net.token } });
     let open = false;
-    const t = setTimeout(() => { if (!open) { conn.close(); lost(); } }, 15000);
+    const t = setTimeout(() => { if (!open) { conn.close(); lost(); } }, 25000);
     const lost = () => { clearTimeout(t); if (net.state === 'again' && tries < 12) { tries++; setTimeout(dial, 700 * tries); } else if (net.state !== 'off') stop("Couldn't reach that session. Check the code and both Wi-Fi connections."); };
     conn.on('open', () => { open = true; clearTimeout(t); links.set(0, makeLink(conn, on)); if (net.state === 'finding') set('asking'); });
     conn.on('error', () => { if (!open) lost(); });

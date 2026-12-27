@@ -94,7 +94,7 @@ orbit.addEventListener('change', markInteract);
 orbit.update();
 
 const gizmo = new TransformControls(camera, renderer.domElement);
-gizmo.addEventListener('dragging-changed', (e) => { orbit.enabled = !e.value && camMode === 'orbit' && !viewLocked; if (!e.value) { keepPlace(selectedModel); saveSoon(); markAllThumbs(); } });
+gizmo.addEventListener('dragging-changed', (e) => { orbit.enabled = !e.value && camMode === 'orbit' && !viewLocked; if (vr.active && selectedCam) { if (e.value) selectedCam.was = camView(selectedCam); else followCam(selectedCam); } if (!e.value) { keepPlace(selectedModel); saveSoon(); markAllThumbs(); } });
 scene.add(gizmo);
 
 /* ---------- sky, time of day, sun & moon */
@@ -655,6 +655,7 @@ function camView(c) { return { p: c.obj.position.toArray(), q: c.obj.quaternion.
 function hopIn(c) {
   if (!c || hopped === c) return;
   if (!hopped) editorView = captureCam();
+  c.was = camView(c);
   hopped = c;
   lastHopped = c;
   if (gizmo.object === c.obj) gizmo.detach();
@@ -951,6 +952,32 @@ function selectLight(L) {
   renderScenePane();
 }
 
+/* ---------- the camera that films. In VR it's a real camera in the scene: you can hop in it, hold it and move it,
+   and every frame of the shot it's filming goes with it. A shot is a run of frames filmed from the same spot. */
+function shotRun(onward = false) { // onward: from this frame on
+  const f = curFrame(), all = proj.frames; let a = proj.current, b = a; if (!f) return [];
+  while (!onward && a > 0 && !camDiffers(all[a - 1].cam, f.cam)) a--;
+  while (b < all.length - 1 && !camDiffers(all[b + 1].cam, f.cam)) b++;
+  return all.slice(a, b + 1);
+}
+/** The camera filming this frame. The first time it's needed, one is put where the shot is filmed from. */
+function shotCam() {
+  const f = curFrame();
+  const c = sceneCams.find((x) => x.id === f.camId && !camDiffers(camView(x), f.cam)) || sceneCams.find((x) => !camDiffers(camView(x), f.cam)) || addSceneCam(f.cam);
+  for (const x of shotRun()) x.camId = c.id;
+  c.was = camView(c); saveSoon();
+  return c;
+}
+/** The camera was moved: the frames it films move with it. */
+function followCam(c) {
+  const was = c?.was, now = c && camView(c);
+  if (!was || !camDiffers(was, now)) return;
+  c.was = now;
+  for (const f of proj.frames) if (f.camId === c.id && !camDiffers(f.cam, was)) { f.cam = { ...now, p: [...now.p], q: [...now.q] }; f.thumbDirty = true; }
+  const f = curFrame(); if (f?.camId === c.id && !hopped && !playing) applyCam(f.cam);
+  saveSoon();
+}
+const filming = (c) => !!c && curFrame()?.camId === c.id && !camDiffers(curFrame().cam, c.was || camView(c));
 function camDiffers(a, b) {
   if (!a || !b) return false;
   const dp = Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1], a.p[2] - b.p[2]);
@@ -2488,6 +2515,7 @@ function updateCamChanged() {
 
 function startPlay() {
   if (proj.frames.length < 2) { toast('Add more frames to play'); return; }
+  if (vr.active && hopped) followCam(hopped);
   playing = true;
   gizmo.detach();
   camsVisible(false);
@@ -4481,7 +4509,7 @@ const share = createShare({
   },
   modelGone: (id) => { const m = models.find((x) => x.id === id); if (m) removeModel(m); },
   camOut: (c) => ({ name: c.name, ...camView(c) }),
-  camIn: (id, v) => { const c = sceneCams.find((x) => x.id === id); if (!c) { addSceneCam(v, { id, name: v.name }); return; } c.name = v.name; c.obj.position.fromArray(v.p); c.obj.quaternion.fromArray(v.q); setCamLens(c, v.fov); },
+  camIn: (id, v) => { const c = sceneCams.find((x) => x.id === id); if (!c) { addSceneCam(v, { id, name: v.name }); return; } c.name = v.name; c.obj.position.fromArray(v.p); c.obj.quaternion.fromArray(v.q); setCamLens(c, v.fov); c.was = camView(c); },
   camGone: (id) => { const c = sceneCams.find((x) => x.id === id); if (c) removeSceneCam(c); },
   lightOut: (L) => ({ type: L.type, name: L.name, on: L.on, color: L.color, intensity: L.intensity, distance: L.distance, angle: L.angle, penumbra: L.penumbra, width: L.width, height: L.height, shadow: L.shadow, transform: getTransform(L.root) }),
   lightIn: (id, v) => { const L = lights.find((x) => x.id === id); if (!L) { const was = selectedLight; addLight(v.type, { id, ...v }); if (selectedLight !== was) selectLight(was); return; } const { transform, ...rest } = v; Object.assign(L, rest); applyTransform(L.root, transform); applyLight(L); },
@@ -4605,7 +4633,19 @@ const vr = createVR({
   },
   shotView: () => ({ p: camera.position, q: camera.quaternion, fov: camera.fov }),
   shotMatrix: (d) => xfMatrix(sheetXf({ anchor: { ...captureCam(), aspect: proj.W / proj.H, dist: d } })),
-  filmFrom: (p, q) => { camera.position.copy(p); camera.quaternion.copy(q); syncControllersFromCamera(); updateFrameCamera(); },
+  /** Films the shot from here, from this frame on: with the camera you're inside, or by bringing the shot's camera to your eyes. */
+  filmFrom: (p, q) => {
+    const run = shotRun(true), was = run.map((f) => [f.cam, f.camId]), c = hopped || shotCam(), at = camView(c), i = proj.current + 1;
+    toast(run.length > 1 ? `Frames ${i} to ${i + run.length - 1} are now filmed from here` : `Frame ${i} is now filmed from here`);
+    if (!hopped) { c.obj.position.copy(p); c.obj.quaternion.copy(q); }
+    const now = hopped ? captureCam() : camView(c), moved = camView(c);
+    const pose = (v) => { if (hopped === c) return; c.obj.position.fromArray(v.p); c.obj.quaternion.fromArray(v.q); c.was = v; };
+    const done = () => { markAllThumbs(); saveSoon(); if (!hopped) goTo(proj.current); };
+    const put = () => { pose(moved); run.forEach((f) => { f.cam = { ...now, p: [...now.p], q: [...now.q] }; f.camId = c.id; }); if (hopped === c) c.was = now; done(); };
+    put(); pushUndo('update camera', () => { pose(at); run.forEach((f, i) => { [f.cam, f.camId] = was[i]; }); done(); }, put);
+  },
+  /** The filming camera is only a marker until you use it. This says whether the marker should show. */
+  shotFree: () => { const v = captureCam(); return !sceneCams.some((c) => !camDiffers(camView(c), v)); },
   // the normal app's own panels, shown on the VR menu
   openPage: (p) => { vrPage = p; if (p === 'Files') renderFilesPane(); showTab(['Brush', 'Layers', 'Scene'].includes(p) ? p : 'Layers'); }, // Brush is slow to redraw, so it's only open when you look at it
   pageEls: (p) => (p === 'Friends' ? [$('paneFriends')] : p === 'Files' ? [projHead, $('projName'), $('projectsBtn'), $('newBtn'), $('acctBtn'), filesPane] : p === 'Time' ? [document.querySelector('.tbar'), $('addFrameBtn'), $('updateCamBtn'), strip] : [$('pane' + p)]),
@@ -4617,7 +4657,7 @@ const vr = createVR({
     if (selectedArt) { const l = proj.layers[layerIndex(selectedArt.layerId || selectedArt.sheets[0].layerId)]; return { name: selectedArt.layerId ? l?.name || 'layer' : `drawing on ${l?.name || 'layer'}`, resize: true, page: 'Layers' }; }
     return { name: (selectedModel || selectedCam || selectedLight)?.name || 'this', resize: !!selectedModel, cam: selectedModel ? null : selectedCam, page: 'Scene' };
   },
-  pickRay: (o, d) => { raycaster.set(o, d); pickWithRay(() => openPanel('Scene')); },
+  pickRay: (o, d) => { if (vr.nearCam(o, d) === 'shot') { shotCam().obj.updateMatrixWorld(true); camsVisible(true); } raycaster.set(o, d); pickWithRay(() => openPanel('Scene')); },
   pickSheet: (s) => selectArt([s]),
   isFlat: (o) => o === artPivot,
   canColor: () => tool === 'camera' && !!selectedModel && partsOf(selectedModel).length > 0,
@@ -4708,28 +4748,32 @@ const vr = createVR({
   friendsInfo: () => ({ on: share.on, code: share.net.code, count: share.net.people.size + 1, asks: share.net.waiting.length, state: share.net.state }),
   recTogether: () => share.on && share.net.people.size > 0, recAll: () => share.recAll, setRecAll: (v) => { share.recAll = v; },
   recSay: (m) => share.say(m), frameId: (i) => proj.frames[i]?.id, frameIndex: (id) => proj.frames.findIndex((f) => f.id === id),
-  camLabel: () => ({ inside: !!hopped, name: hopped?.name || '', count: sceneCams.length }),
+  camLabel: () => ({ inside: !!hopped, name: hopped?.name || '', count: sceneCams.length, films: filming(hopped) }),
   hoppedCam: () => hopped,
   aimCamera: (p, q) => { camera.position.copy(p); camera.quaternion.copy(q); camera.updateMatrixWorld(true); },
   /** After hopping out: lets Undo put the camera back where it was before you moved it. */
   camMoved: (c, p, q) => {
     if (!sceneCams.includes(c) || (c.obj.position.distanceTo(p) < 0.02 && c.obj.quaternion.angleTo(q) < 0.02)) return;
     const p2 = c.obj.position.clone(), q2 = c.obj.quaternion.clone();
-    const put = (a, b) => { if (hopped === c) hopOut(); c.obj.position.copy(a); c.obj.quaternion.copy(b); saveSoon(); };
+    const put = (a, b) => { if (hopped === c) hopOut(); c.was = camView(c); c.obj.position.copy(a); c.obj.quaternion.copy(b); followCam(c); saveSoon(); };
+    followCam(c);
     pushUndo('move camera', () => put(p, q), () => put(p2, q2)); saveSoon();
   },
   nextCam: () => sceneCams[(sceneCams.indexOf(hopped || lastHopped) + 1) % sceneCams.length],
   hopIn: (c, p, q) => {
-    c = c || (sceneCams.includes(lastHopped) ? lastHopped : null) || sceneCams[0] || addSceneCam({ p: p.toArray(), q: q.toArray(), fov: camera.fov });
+    if (hopped && (!c || c === 'shot')) hopOut();
+    if (!c && sceneCams.includes(lastHopped)) c = lastHopped;
+    if (!c || c === 'shot') { if (camDiffers(curFrame().cam, captureCam())) applyCam(curFrame().cam); c = shotCam(); }
     if (hopped && hopped !== c) hopOut();
     const t = tool;
     hopIn(c); setTool(t); saveSoon();
-    toast(`Inside ${c.name}. Look around and move to aim it.`);
+    toast(filming(c) ? `Inside ${c.name}, the one that films this shot. Move to aim it.` : `Inside ${c.name}. To use it for this shot, press Film this shot from here.`);
   },
   hopOut: () => { const n = hopped?.name; hopOut(); toast(`Out of ${n}`); },
   addCam: (p, q) => { const c = addSceneCam({ p: p.toArray(), q: q.toArray(), fov: camera.fov }); if (!hopped) lastHopped = c; saveSoon(); toast(`${c.name} placed where you're standing`); },
   camAt: (o, d) => {
     let best = null;
+    if (!hopped && !playing && !sceneCams.some((c) => !camDiffers(camView(c), captureCam()))) { const v = camera.position.clone().sub(o), dist = v.dot(d); if (dist > 0.2 && v.lengthSq() - dist * dist < Math.max(0.28, dist * 0.03) ** 2) best = { cam: 'shot', dist }; }
     for (const c of sceneCams) {
       if (!c.obj.visible) continue;
       const v = c.obj.position.clone().sub(o), dist = v.dot(d);

@@ -883,6 +883,8 @@ body.bg-off .lock-btn[aria-pressed="true"] { color: #fff !important; background:
 .canvas-box.zoomed #draw { cursor: crosshair; }
   .vr-cover { position: fixed; inset: 0; z-index: 48; display: grid; place-content: center; justify-items: center; gap: 22px; padding: 24px; text-align: center; cursor: pointer; color: #0a3d66; background: linear-gradient(#bfe6ff, #eaf8ff 45%, #c9f0a4); }
   .vr-cover[hidden] { display: none; }
+  .vr-cover { overflow-y: auto; align-content: safe center; }
+  @media (max-height: 820px) { .vr-cover { gap: 12px; padding: 12px; } .vr-cover h1 { font-size: 30px; } .vr-cover #vrGo { font-size: 28px; padding: 14px 54px; min-height: 0; } .vr-cover .friends-ui { padding: 12px; } .vr-cover .friends-ui .btn { min-height: 52px; } .vr-cover .friends-ui h3 { margin-bottom: 8px; } }
   .vr-cover .friends-ui { cursor: default; width: min(560px, 90vw); padding: 18px; border-radius: 26px; background: rgba(255,255,255,0.55); display: grid; justify-items: center; }
   .vr-cover .friends-ui .row { justify-content: center; }
   .vr-cover .friends-ui h3 { margin: 0 0 14px; font-size: 30px; color: #0a4d86; text-transform: none; letter-spacing: 0; }
