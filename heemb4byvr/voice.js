@@ -73,9 +73,9 @@ export function mouthAt(track, t, span) {
 
 /* ---------- the microphone. It's only on while something is being recorded. */
 const TAP = 'registerProcessor("tap", class extends AudioWorkletProcessor { constructor() { super(); this.b = new Float32Array(2048); this.n = 0; } process(i) { const c = i[0][0]; if (c) { if (!this.n) this.t = currentTime; this.b.set(c, this.n); this.n += c.length; if (this.n >= 2048) { this.port.postMessage({ t: this.t, x: this.b.slice() }); this.n = 0; } } return true; } });';
-export async function openMic(ac) {
-  if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no microphone'), { name: 'NotFoundError' });
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: false, channelCount: 1 } });
+export async function openMic(ac, ready = null) { // ready: a microphone that's already on, because you're talking to friends
+  if (!ready && !navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no microphone'), { name: 'NotFoundError' });
+  const stream = ready || await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: false, channelCount: 1 } });
   const nodes = []; let start = null, mark = null, closed = false;
   const chunks = [], got = (t, x) => { if (start === null) start = t; chunks.push(x); };
   const close = () => { closed = true; for (const n of nodes) { try { n.disconnect(); } catch { /* fine */ } } for (const t of stream.getTracks()) t.stop(); };

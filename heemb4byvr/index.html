@@ -883,6 +883,13 @@ body.bg-off .lock-btn[aria-pressed="true"] { color: #fff !important; background:
 .canvas-box.zoomed #draw { cursor: crosshair; }
   .vr-cover { position: fixed; inset: 0; z-index: 48; display: grid; place-content: center; justify-items: center; gap: 22px; padding: 24px; text-align: center; cursor: pointer; color: #0a3d66; background: linear-gradient(#bfe6ff, #eaf8ff 45%, #c9f0a4); }
   .vr-cover[hidden] { display: none; }
+  .vr-cover .friends-ui { cursor: default; width: min(560px, 90vw); padding: 18px; border-radius: 26px; background: rgba(255,255,255,0.55); display: grid; justify-items: center; }
+  .vr-cover .friends-ui .row { justify-content: center; }
+  .vr-cover .friends-ui h3 { margin: 0 0 14px; font-size: 30px; color: #0a4d86; text-transform: none; letter-spacing: 0; }
+  .vr-cover .friends-ui .btn { min-height: 64px; min-width: 120px; padding: 0 28px; font-size: 22px; }
+  .vr-cover .friends-ui .note { font-size: 18px; max-width: 46ch; }
+  .vr-cover .friends-ui input { font-size: 20px; min-height: 52px; text-align: center; }
+  .friends-ui .pad .btn { width: 120px; justify-content: center; margin-bottom: 8px; }
   .vr-cover h1 { margin: 0; font-size: 44px; }
   .vr-cover p { margin: 0; font-size: 20px; }
   #vrGo { font: inherit; font-size: 40px; font-weight: 700; padding: 34px 90px; border-radius: 60px; border: 2px solid #fff; color: #123d07; cursor: pointer; background: linear-gradient(#f4ffe0, #bff07f 48%, #83d63c 52%, #b2f075); box-shadow: 0 12px 34px rgba(20,90,40,0.35); }
@@ -895,6 +902,7 @@ body.bg-off .lock-btn[aria-pressed="true"] { color: #fff !important; background:
   <h1>Heemb4by VR</h1>
   <button type="button" id="vrGo" disabled>Loading…</button>
   <p>Press anywhere to step into your scene</p>
+  <div id="friendsCover" class="friends-ui"></div>
   <button type="button" id="vrFlat">Use the flat version instead</button>
 </div>
 <div class="app" id="app">
@@ -909,6 +917,7 @@ body.bg-off .lock-btn[aria-pressed="true"] { color: #fff !important; background:
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3.2a2 2 0 0 1-1.6-.8l-1-1.4a1.5 1.5 0 0 0-2.4 0l-1 1.4a2 2 0 0 1-1.6.8H5a2 2 0 0 1-2-2z"/></svg>
       <span class="lbl">VR</span>
     </button>
+    <button class="btn" id="friendsBtn" title="Work in one scene with up to 2 friends">Friends</button>
     <button class="btn" id="acctBtn" title="Log in or make an account to save your work"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span class="lbl" id="acctLabel">Log in</span></button>
     <button class="btn icon" id="undoBtn" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
     <button class="btn icon" id="redoBtn" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
@@ -1019,6 +1028,7 @@ body.bg-off .lock-btn[aria-pressed="true"] { color: #fff !important; background:
     <section class="pane on" id="paneBrush" role="tabpanel" aria-labelledby="tabBrush"></section>
     <section class="pane" id="paneLayers" role="tabpanel" aria-labelledby="tabLayers"></section>
     <section class="pane" id="paneScene" role="tabpanel" aria-labelledby="tabScene"></section>
+    <section class="pane friends-ui" id="paneFriends"></section>
   </aside>
 
   <section class="time glass" id="time" aria-label="Timeline">

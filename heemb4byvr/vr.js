@@ -191,15 +191,54 @@ export function createVR(app) {
   /* recording: the character's pose is kept for every frame that goes by, at the project's own speed */
   const MAX_REC = 60; // seconds
   let voiceOn = app.recall('vrVoice', true); // record what you say along with your moves
+  let recN = 0;
   function startRecord() {
     if (!be || be.rec) return;
+    const all = app.recTogether() && app.recAll();
     if (be.wrote && be.wrote.from !== proj.current) app.showFrame(be.wrote.from);
-    const r = (be.rec = { from: proj.current, poses: [], at: -3, said: 9, voice: voiceOn, wait: voiceOn });
+    const r = (be.rec = { from: proj.current, poses: [], at: -3, said: 9, voice: voiceOn, wait: voiceOn, all: all ? `${++recN}-${Math.random()}` : null, lead: true });
+    const go = () => { if (r.all && be?.rec === r) app.recSay({ t: 'rec', id: r.all, f: app.frameId(r.from) }); };
+    if (!voiceOn) go();
     if (menuOpen) toggleMenu();
-    if (voiceOn) app.micOpen().then(() => { if (be?.rec !== r) app.micClose(); }, (e) => { r.voice = false; if (be?.rec === r) vr.toast(`${app.micWhy(e)}. Recording your moves only.`); }).finally(() => { r.wait = false; });
+    if (voiceOn) app.micOpen().then(() => { if (be?.rec !== r) app.micClose(); }, (e) => { r.voice = false; if (be?.rec === r) vr.toast(`${app.micWhy(e)}. Recording your moves only.`); }).finally(() => { r.wait = false; go(); });
   }
+  /* recording together: everyone inside a character records their own moves and voice, over the same frames */
+  vr.recWith = (m, lag) => {
+    if (!be || be.rec) return;
+    const from = app.frameIndex(m.f); if (from < 0) return;
+    if (from !== proj.current) app.showFrame(from);
+    const r = (be.rec = { from, poses: [], at: -3 + lag, said: 9, voice: voiceOn, wait: false, all: m.id, lead: false });
+    if (menuOpen) toggleMenu();
+    if (voiceOn) app.micOpen().then(() => { if (be?.rec !== r) app.micClose(); else if (r.at >= 0) app.micMark(); }, () => { r.voice = false; });
+  };
+  vr.recAsked = () => { if (be?.rec?.lead && be.rec.all) stopRecord(); };
+  vr.recOver = async (m) => {
+    const r = be?.rec; if (!r || r.all !== m.id) return;
+    const who = be; r.over = true; be.rec = null; app.hush();
+    const take = r.voice && m.n ? app.micTake(m.n / app.fps()) : null; app.micClose();
+    if (!m.n || !r.poses.length) { vr.toast('Nothing recorded'); return; }
+    const poses = Array.from({ length: m.n }, (_, i) => r.poses[Math.min(i, r.poses.length - 1)]);
+    for (let i = 0; i < 80 && m.all.some((id) => app.frameIndex(id) < 0); i++) await new Promise((ok) => setTimeout(ok, 100)); // the new frames are on their way
+    const from = app.frameIndex(m.all[0]); if (be !== who || from < 0 || from + m.n > proj.frames.length) { vr.toast("Your take couldn't be placed. Try again."); return; }
+    const last = be.wrote; be.wrote = { from, yaw: r.yaw ?? be.me.at.yaw }; be.first = poses[0][be.m.rig.length];
+    be.wrote.take = app.beRecord(be.m, be.was, from, poses, last?.from === from ? { ...last.take, added: [] } : null, take);
+    vr.toast(`Recorded ${take ? 'your moves and voice' : 'your moves'}, together`); openPage('quick'); if (!menuOpen) toggleMenu();
+  };
+  vr.recording = () => !!be?.rec; vr.inModel = () => !!be; vr.leaveModel = () => leaveModel(); vr.pressing = () => !!pressing; vr.trying = () => btnWas && [...ctrls].some((c) => c.userData.src?.gamepad?.buttons?.slice(0, 2).some((b) => b.pressed));
+  vr.shadows = () => { shadowsDue = 3; };
+  vr.friendAsks = () => { if (!vr.active || be?.rec) return; if (!menuOpen) toggleMenu(); openPage('Friends'); for (const c of ctrls) buzz(c, 0.8, 200); };
+  /** Where you are, for your friends to see. */
+  vr.me = () => {
+    const by = be ? ahead() : new THREE.Vector3(), hands = [null, null];
+    for (const c of ctrls) { const h = c.userData.handed; if (!c.userData.src || (h !== 'left' && h !== 'right')) continue; const p = new THREE.Vector3(), q = new THREE.Quaternion(); c.matrixWorld.decompose(p, q, new THREE.Vector3()); hands[h === 'left' ? 0 : 1] = { p, q }; }
+    return { head: { p: headP.clone().add(by), q: headQ }, hands, k: rig.scale.x, m: be?.m || null, mouth: be ? app.mouthNow() : null };
+  };
   function stopRecord(show = true) {
     const r = be?.rec; if (!r) return;
+    if (r.all && !r.lead) { // everyone stops together, so ask whoever started it
+      if (show && !r.asked) { r.asked = true; app.recSay({ t: 'recask' }); setTimeout(() => { if (be?.rec === r) { r.all = null; stopRecord(); } }, 2500); return; }
+      if (show) return;
+    }
     be.rec = null; app.hush();
     const take = r.voice && r.poses.length > 1 ? app.micTake(r.poses.length / app.fps()) : null; app.micClose();
     if (r.poses.length > 1) {
@@ -208,7 +247,8 @@ export function createVR(app) {
       be.wrote.take = app.beRecord(be.m, be.was, r.from, r.poses, last?.from === r.from ? last.take : null, take);
       vr.toast(r.voice && !take ? "Recorded your moves, but I didn't hear a voice" : `Recorded ${take ? 'your moves and voice' : `${r.poses.length} frames`}. Press Watch it to see it.`);
     } else vr.toast('Nothing recorded');
-    if (show && !menuOpen) toggleMenu();
+    if (r.all && r.lead) { const n = r.poses.length > 1 ? r.poses.length : 0; app.recSay({ t: 'recstop', id: r.all, n, all: Array.from({ length: n }, (_, i) => app.frameId(r.from + i)) }); }
+    if (show) { openPage('quick'); if (!menuOpen) toggleMenu(); } // Watch it is right there
   }
   function recordTick(dt) {
     const r = be.rec; if (!r || r.wait) return;
@@ -217,7 +257,7 @@ export function createVR(app) {
     if (!r.poses.length) { for (const c of ctrls) buzz(c, 0.9, 140); r.yaw = be.me.at.yaw; if (r.voice) app.micMark(); else app.hear(r.from); } // without your voice, the lines that are already there play so you can act to them
     const want = Math.floor(r.at * app.fps()) + 1;
     if (r.poses.length < want) { const pose = app.beSnapshot(be.m); while (r.poses.length < want) r.poses.push(pose); app.showFrame(r.from + r.poses.length - 1); }
-    if (r.at > MAX_REC) stopRecord();
+    if (r.at > MAX_REC + (r.all && !r.lead ? 6 : 0)) stopRecord();
   }
   /** Runs once per picture: your head and hands go in, the character's pose comes out. */
   function beTick(dt) {
@@ -357,7 +397,7 @@ export function createVR(app) {
     hits.push({ id: id + 'hue', x: hx - 6, y: y0, w: hw + 12, h: hh, drag: true, up, fn: (x, y) => { const k = hues.get(id); change({ h: clamp((y - by) / bh, 0, 0.999) * 360, ...(k.s < 0.05 || k.v < 0.15 ? { s: 0.8, v: 0.95 } : {}) }); } });
   }
   const panel = createPanel({ g, font, rr, gel, colorBox, addHit: (h) => hits.push(h), hover: () => hover });
-  const PAGES = [['quick', 'Draw'], ['Brush', 'Brush'], ['Layers', 'Layers'], ['Scene', '3D scene'], ['Time', 'Timeline'], ['Files', 'Files']];
+  const PAGES = [['quick', 'Draw'], ['Brush', 'Brush'], ['Layers', 'Layers'], ['Scene', '3D scene'], ['Time', 'Timeline'], ['Files', 'Files'], ['Friends', 'Friends']];
   function openPage(p) { page = p; app.openPage(p); if (p === 'quick') panel.hide(); }
   function toggleMenu() { menuOpen = !menuOpen; menu.userData.set = false; menuKey = ''; if (pressing) liftPress(); }
   // picking a color while holding the eraser means "I want to paint again"
@@ -369,17 +409,17 @@ export function createVR(app) {
     const dialog = app.dialog();
     if (dialog) panel.show('dialog', [dialog]); else if (page !== 'quick') panel.show(page, app.pageEls(page));
     const l = activeLayer(), t = app.tool(), msg = performance.now() < noteUntil ? note : '';
-    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, app.canColor(), app.canTalk(), voiceOn, !!app.rig(), boneMode, be?.m.name, !!be?.behind, !!be?.rec, !!be?.wrote, app.people().length, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
+    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, app.canColor(), app.canTalk(), voiceOn, app.friendsInfo(), app.recAll(), !!app.rig(), boneMode, be?.m.name, !!be?.behind, !!be?.rec, !!be?.wrote, app.people().length, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
     if (key === menuKey) return;
     menuKey = key; hits = [];
     g.clearRect(0, 0, MW, MH);
     const bg = g.createLinearGradient(0, 0, 0, MH);
     bg.addColorStop(0, 'rgba(240,250,255,0.97)'); bg.addColorStop(0.5, 'rgba(196,230,250,0.97)'); bg.addColorStop(1, 'rgba(222,247,214,0.97)');
     rr(4, 4, MW - 8, MH - 8, 46); g.fillStyle = bg; g.fill(); g.lineWidth = 5; g.strokeStyle = '#ffffff'; g.stroke();
-    font(42, 700); g.fillStyle = '#0a4d86'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText('HEEMB4by VR', 44, 52);
+    font(42, 700); g.fillStyle = '#0a4d86'; g.textAlign = 'left'; g.textBaseline = 'middle'; { const fr = app.friendsInfo(); g.fillText(fr.on ? `Code ${fr.code}  ·  ${fr.count === 1 ? 'just you' : fr.count + ' people'}` : 'HEEMB4by VR', 44, 52); }
     font(34); g.textAlign = 'right'; g.fillText(`Frame ${proj.current + 1} / ${proj.frames.length}`, 980, 52);
 
-    if (!dialog) row(92, 72, PAGES.map(([id, label]) => ({ id: 'pg-' + id, label, on: page === id, w: label.length > 6 ? 1.25 : 1, fn: () => openPage(id) })));
+    if (!dialog) row(92, 72, PAGES.map(([id, label]) => ({ id: 'pg-' + id, label: id === 'Friends' && app.friendsInfo().asks ? 'Friends !' : label, kind: id === 'Friends' && app.friendsInfo().asks ? 'lime' : '', px: 29, on: page === id, w: label.length > 6 ? 1.25 : 1, fn: () => openPage(id) })));
     if (dialog || page !== 'quick') { panel.draw(dialog ? 100 : 178, MH - 74); font(29, 700); g.fillStyle = '#0a4d86'; g.textAlign = 'center'; if (msg) g.fillText(msg, MW / 2, MH - 38, MW - 80); mtex.needsUpdate = true; return; }
     row(178, 78, [['camera', 'Select'], ['brush', 'Brush'], ['pencil', 'Pencil'], ['marker', 'Marker'], ['airbrush', 'Air'], ['eraser', 'Eraser'], ['fill', 'Fill'], ['picker', 'Pick']]
       .map(([id, label]) => ({ id: 't-' + id, label, px: 28, on: t === id, fn: () => { app.setTool(id); if (id === 'camera') vr.toast('Point at anything in the scene and pull the trigger to pick it'); if (id === 'picker') vr.toast('Point at a color in the scene and pull the trigger'); } })));
@@ -415,6 +455,7 @@ export function createVR(app) {
     const got = app.picked(), giz = app.gizmo, cams = app.camLabel();
     if (be) {
       row(978, 84, [be.rec ? { id: 'be-rec', label: '■ Stop recording', kind: 'lime', w: 1.6, fn: () => stopRecord() } : { id: 'be-rec', label: '● Record', kind: 'lime', w: 1.6, fn: startRecord },
+        ...(app.recTogether() ? [{ id: 'be-all', label: app.recAll() ? 'Records: everyone' : 'Records: just me', px: 28, w: 1.6, on: app.recAll(), off: !!be.rec, fn: () => app.setRecAll(!app.recAll()) }] : []),
         { id: 'be-watch', label: 'Watch it', w: 1.1, off: !be.wrote || !!be.rec, fn: () => leaveModel(true) }, { id: 'be-keep', label: 'Save this pose', w: 1.4, off: !!be.rec, fn: () => { app.beKeep(be.m, be.was); be.kept = true; vr.toast(`Pose saved on frame ${proj.current + 1}`); } }]);
       row(1078, 84, [{ id: 'be-eyes', label: 'My eyes', on: !be.behind, fn: () => setBehind(false) }, { id: 'be-behind', label: 'From behind', w: 1.2, on: !!be.behind, fn: () => setBehind(true) }, { id: 'be-voice', label: voiceOn ? 'My voice: on' : 'My voice: off', w: 1.3, on: voiceOn, off: !!be.rec, fn: () => { voiceOn = !voiceOn; app.store('vrVoice', voiceOn); vr.toast(voiceOn ? 'Your voice gets recorded with your moves' : 'Only your moves get recorded. Lines that are already there play along.'); } }, { id: 'be-fit', label: 'Fix my height', w: 1.3, fn: () => { fitSize(); vr.toast('Your height matches again'); } }]);
     } else if (t === 'camera') {
@@ -1045,7 +1086,7 @@ export function createVR(app) {
   vr.land = () => { if (!app.groundOn()) return; rig.position.y = 0; rig.updateMatrixWorld(true); headP.y = Math.min(headP.y, 1.6 * rig.scale.x); };
   vr.holding = () => held.size > 0;
   vr.repaint = () => { panel.touch(); menuKey = ''; };
-  vr.things = [rig, board, menu, shot, skyBox, joints.group, finder];
+  vr.things = [rig, board, menu, shot, skyBox, joints.group, finder, app.friendsGroup];
   /** A spot in front of you, facing you. */
   vr.inFront = (dist, down = 0) => {
     const y = new THREE.Euler().setFromQuaternion(headQ, 'YXZ').y, q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, y, 0));

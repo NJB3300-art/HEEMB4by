@@ -8,6 +8,8 @@ import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUnifo
 import { colorWheel } from '../colorwheel.js';
 import { createVR } from './vr.js';
 import { partsOf, ownColor, showPaint, paintPart, partHit } from './paint.js';
+import { createShare } from './share.js';
+import { createPeople, packMe, COLORS } from './people.js';
 import { mouthTrack, mouthAt, openMic } from './voice.js';
 import { findFace } from './face.js';
 import { findBones, facing, readPose as readBones, writePose, mixPose, refreshSkin } from './poser.js';
@@ -1248,7 +1250,7 @@ function syncSheets(idx = proj.current, forExport = false) {
   show(proj.frames[idx], 1);
   syncMedia(idx, forExport);
 }
-function touchSheet(frame, s) { inkCount++;
+function touchSheet(frame, s) { inkCount++; s.rev = (s.rev || 0) + 1;
   s.dirty = true;
   if (s.tex) s.tex.needsUpdate = true;
   frame.thumbDirty = true;
@@ -2417,6 +2419,7 @@ function frameLoop() {
     camsVisible(!playing);
   }
   if (exporting) return;
+  friendsTick(dt);
 
   if (playing) advancePlay();
   else {
@@ -2457,7 +2460,7 @@ function backgroundThumb() {
   lastThumbAt = now;
   const pos = camera.position.clone(), q = camera.quaternion.clone(), fov = camera.fov;
   const gizmoWas = gizmo.visible;
-  gizmo.visible = false;
+  gizmo.visible = false; const friendsWere = people.group.visible; people.group.visible = false;
   camsVisible(false);
   camera.position.fromArray(f.cam.p); camera.quaternion.fromArray(f.cam.q); camera.fov = f.cam.fov; camera.updateProjectionMatrix();
   setModelTimes(proj.frames.indexOf(f));
@@ -2466,7 +2469,7 @@ function backgroundThumb() {
   drawThumb(f);
   camera.position.copy(pos); camera.quaternion.copy(q); camera.fov = fov; camera.updateProjectionMatrix();
   setModelTimes(proj.current);
-  gizmo.visible = gizmoWas;
+  gizmo.visible = gizmoWas; people.group.visible = friendsWere;
   camsVisible(true);
 }
 
@@ -2954,9 +2957,9 @@ function renderScenePane() {
 }
 
 /* ---------- recording a character's lines */
-let mic = null, line = null; // line: a line being recorded without hopping in
+let mouthNow = null, mic = null, line = null; // line: a line being recorded without hopping in
 function micWhy(e) { return /NotAllowed|Security/.test(e?.name) ? 'The microphone is blocked. Allow it for this page in your browser' : 'No microphone was found'; }
-async function micOpen() { micClose(); const ac = audioCtx(); if (!ac) throw new Error('no sound'); const got = await openMic(ac); micClose(); mic = got; return true; }
+async function micOpen() { micClose(); const ac = audioCtx(); if (!ac) throw new Error('no sound'); const got = await openMic(ac, share.on ? share.net.voice() : null); micClose(); mic = got; return true; }
 function micClose() { mic?.close(); mic = null; }
 /** A recorded line as a sound layer of its own, not in the project yet. */
 function voiceLayer(m, take, from) {
@@ -3601,7 +3604,7 @@ function saveSoon() {
 const toBlob = (c) => new Promise((r) => c.toBlob(r, 'image/png'));
 let switching = false; // true while one project is being swapped for another: no saving then
 async function saveNow() {
-  if (!db || switching) return;
+  if (!db || switching || share?.guest) return; // a friend's project is theirs to save
   if (saving) { saveAgain = true; return; }
   saving = true;
   $('saveStatus').textContent = 'Saving…';
@@ -3725,6 +3728,7 @@ function freshProject(opts = {}) {
 }
 
 async function newProjectDialog() {
+  if (blockedByFriend()) return;
   await saveNow();
   if (!(await newProjectAllowed())) return;
   const sizes = [['Wide', 960, 540], ['Wide HD', 1280, 720], ['Full HD (sharpest)', 1920, 1080], ['Square', 720, 720], ['Tall (phone)', 540, 960], ['Classic 4:3', 960, 720]];
@@ -3809,6 +3813,7 @@ function clearScene() {
   undoStack.length = 0; redoStack.length = 0; updateUndoButtons();
 }
 async function openProject(id, { save = true } = {}) {
+  if (blockedByFriend()) return;
   if (save) await saveNow();
   clearTimeout(saveTimer);
   switching = true;
@@ -3823,6 +3828,7 @@ async function openProject(id, { save = true } = {}) {
 }
 /** After logging in or out: open that space's last project, or start a new one. */
 async function openSpace() {
+  if (blockedByFriend()) return;
   const list = await projList();
   let id = await kvGet(lastKey());
   if (!list.some((p) => p.id === id)) id = list[0]?.id;
@@ -3838,6 +3844,7 @@ async function newProjectAllowed() {
   return true;
 }
 async function deleteProject(id) {
+  if (blockedByFriend()) return;
   clearTimeout(saveTimer);
   if (id === proj.id) proj.id = null; // never re-save the one being deleted
   let list;
@@ -4407,6 +4414,149 @@ function changePicked(fn) {
 let vrPage = 'quick', gizmoWas = [], startReady;
 const started = new Promise((res) => { startReady = res; });
 let vrTab = 'Brush', inkCount = 0; // inkCount goes up whenever a drawing may have changed
+/* =================================================================== friends: one scene for up to 3 people */
+const friendName = (who) => share.net.people.get(who)?.name || 'A friend';
+function blockedByFriend() { if (!share?.guest) return false; toast("You're in a friend's session. Leave it first (Friends page)."); return true; }
+const pickedId = () => (selectedArt ? selectedArt.sheets[0]?.id : (selectedModel || selectedCam || selectedLight)?.id) || '';
+let toldTaken = 0;
+/** Someone else has hold of the thing you picked, or is inside it. First come, first served. */
+function takenBy() {
+  if (!share.on) return null;
+  const who = selectedModel?.rider ?? (gizmo.dragging || vr.holding() ? null : people.holds(pickedId()));
+  if (who === null || who === undefined) return null;
+  if (vr.trying?.() && performance.now() - toldTaken > 2500) { toldTaken = performance.now(); toast(`${friendName(who)} has that right now`); }
+  return who;
+}
+const people = createPeople({
+  model: (id, who) => { const m = models.find((x) => x.id === id); if (m && m.rider !== who && m.live !== true) ride(id, who); return m; },
+  ride: (id, who) => share.setRider(who, id), talk: (m, mouth) => talk(m, proj.current, mouth), name: friendName,
+});
+people.group.visible = false; scene.add(people.group);
+function ride(id, who) {
+  const m = models.find((x) => x.id === id); if (!m?.rig) return;
+  if (who !== null) {
+    if (m.live === true) { if (who > share.net.seat) return; vr.leaveModel(); toast(`${friendName(who)} was in ${m.name} first`); }
+    if (m.rider === undefined) { basePose(m); if (!m.placed) { m.home = getTransform(m.root); m.placed = true; } if (selectedModel === m) selectModel(null); }
+    m.rider = who; m.live = 'friend'; return;
+  }
+  const was = m.rider; // how they left it is on its way: wait for it, so it doesn't jump
+  setTimeout(() => { if (m.rider !== was || [...share.riders.values()].includes(id)) return; delete m.rider; m.live = false; m.posed = true; if (!models.includes(m)) return; m.face?.rest(); setModelTimes(proj.current); refreshSkin(m.root); }, 700);
+}
+let liveAt = 0;
+function friendsTick(dt) {
+  const now = performance.now();
+  share.tick(now);
+  people.group.visible = share.on && !exporting;
+  if (!share.on) return;
+  gizmo.enabled = gizmo.dragging || !takenBy();
+  if (share.net.people.size && now - liveAt >= 48) {
+    liveAt = now;
+    const me = vr.active ? vr.me() : { head: { p: camera.position, q: camera.quaternion }, hands: [null, null], k: 1, flat: true };
+    me.hold = gizmo.dragging || vr.holding() ? pickedId() : '';
+    share.net.live(packMe(share.net.seat, me));
+  }
+  people.tick(dt, vr.active ? vr.me().head.p : camera.position);
+}
+const STAYS = new Set(['stroke', 'pose', 'reset pose', 'move drawing', 'move layer art', 'put back', 'model color', 'fill', 'move board', 'move camera', 'update camera']);
+const share = createShare({
+  proj, models, lights, cams: sceneCams, mediaSheets,
+  name: () => recall('friendName', '') || user?.name || '', toast,
+  changed: () => renderFriends(),
+  asked: (w) => { toast(`${w.name || 'A friend'} wants to join`); vr.friendAsks?.(); },
+  person: (who, buf) => people.got(who, buf), personGone: (who) => people.gone(who),
+  ride, curFrame, isPlaying: () => playing, switching: () => switching,
+  holding: () => !!stroke, drawing: () => !!stroke, recording: () => !!vr.recording?.() || !!line,
+  busyWith: (id) => models.some((m) => m.id === id && m.live === true) || ((gizmo.dragging || vr.holding()) && pickedId() === id) || (hopped?.id === id),
+  modelOut: (m) => JSON.parse(JSON.stringify({ kind: m.kind, name: m.name, visible: m.visible, animate: m.animate, clip: m.clip, transform: m.placed ? { ...m.home, s: m.root.scale.toArray() } : getTransform(m.root), inner: m.kind === 'file' ? getTransform(m.inner) : null, paint: m.paint, mouth: m.mouth || {} })),
+  modelSet: (id, v) => {
+    const m = models.find((x) => x.id === id); m.name = v.name; m.visible = m.root.visible = v.visible;
+    if (m.placed) { m.home = { p: v.transform.p, r: v.transform.r }; m.root.scale.fromArray(v.transform.s); } else applyTransform(m.root, v.transform);
+    if (JSON.stringify(m.paint) !== JSON.stringify(v.paint)) { m.paint = v.paint; showPaint(m); }
+    m.mouth = v.mouth; m.animate = v.animate; if (m.mixer && m.clip !== v.clip) setClip(m, v.clip);
+    if (!m.visible && selectedModel === m) selectModel(null);
+  },
+  modelIn: async (id, v, files, gone) => {
+    const m = v.kind === 'sample' ? addSampleModel({ id, ...v }) : await addModelFromFiles({ name: v.name, files }, { id, ...v });
+    if (gone()) removeModel(m);
+  },
+  modelGone: (id) => { const m = models.find((x) => x.id === id); if (m) removeModel(m); },
+  camOut: (c) => ({ name: c.name, ...camView(c) }),
+  camIn: (id, v) => { const c = sceneCams.find((x) => x.id === id); if (!c) { addSceneCam(v, { id, name: v.name }); return; } c.name = v.name; c.obj.position.fromArray(v.p); c.obj.quaternion.fromArray(v.q); setCamLens(c, v.fov); },
+  camGone: (id) => { const c = sceneCams.find((x) => x.id === id); if (c) removeSceneCam(c); },
+  lightOut: (L) => ({ type: L.type, name: L.name, on: L.on, color: L.color, intensity: L.intensity, distance: L.distance, angle: L.angle, penumbra: L.penumbra, width: L.width, height: L.height, shadow: L.shadow, transform: getTransform(L.root) }),
+  lightIn: (id, v) => { const L = lights.find((x) => x.id === id); if (!L) { const was = selectedLight; addLight(v.type, { id, ...v }); if (selectedLight !== was) selectLight(was); return; } const { transform, ...rest } = v; Object.assign(L, rest); applyTransform(L.root, transform); applyLight(L); },
+  lightGone: (id) => { const L = lights.find((x) => x.id === id); if (L) removeLight(L); },
+  blankFrame: (id, v) => { const f = newFrame(v?.cam || captureCam(), v?.camId || null); f.id = id; return f; },
+  sheetIn: (f, id, v) => { let s = f.sheets.find((x) => x.id === id); if (!s) { s = newSheet(v.layerId, v.anchor); s.id = id; f.sheets.push(s); } s.layerId = v.layerId; s.anchor = v.anchor; s.xf = v.xf; if (s.mesh) placeSheet(s); f.thumbDirty = true; },
+  sheetGone: (f, id) => { const s = f.sheets.find((x) => x.id === id); if (!s) return; if (selectedArt?.sheets.includes(s)) dropArt(); f.sheets = f.sheets.filter((x) => x !== s); if (s.mesh) { sheetGroup.remove(s.mesh); s.mesh.geometry.dispose(); s.mesh.material.map?.dispose(); s.mesh.material.dispose(); s.mesh = null; s.tex = null; } f.thumbDirty = true; },
+  mediaIn: async (id, v, blob) => { if (!mediaById(id)) proj.media.push(await makeMedia(blob, v.kind, v.name, id)); },
+  mediaSheetIn: (lid, v) => { const md = mediaById(v.media); if (!md) return false; let s = mediaSheets.get(lid); if (!s) { s = newSheet(lid, v.anchor, md.canvas); s.id = v.id; s.mediaId = md.id; s.media = true; mediaSheets.set(lid, s); } s.anchor = v.anchor; s.xf = v.xf; s.homeXf = v.homeXf; if (s.mesh) placeSheet(s); return true; },
+  mediaSheetGone: (lid) => { const s = mediaSheets.get(lid); if (selectedArt?.sheets.includes(s)) dropArt(); mediaSheets.delete(lid); },
+  touch: touchSheet,
+  /** Frames or layers were added, removed or moved by someone else. */
+  structure: (what, here) => {
+    if (what === 'frames') { const i = proj.frames.findIndex((f) => f.id === here); proj.current = i >= 0 ? i : Math.max(0, Math.min(proj.current, proj.frames.length - 1)); } else if (!proj.layers.some((l) => l.id === proj.activeLayer)) proj.activeLayer = (proj.layers.filter((l) => !l.media).pop() || proj.layers[0]).id;
+    // undoing your own older frame or layer changes would now undo your friend's too
+    for (const st of [undoStack, redoStack]) for (let i = st.length - 1; i >= 0; i--) if (!STAYS.has(st[i].label)) st.splice(i, 1);
+    updateUndoButtons();
+  },
+  settle: (did) => {
+    if (did.meta || did.all) { $('projName').value = proj.name; $('fps').value = String(proj.fps); }
+    if (did.size || did.all) { sizeWorkCanvases(); layoutBox(); for (const c of sceneCams) setCamLens(c, c.fov); }
+    if (did.env || did.all) applyEnv(timeAt(proj.current));
+    if (did.frames || did.all) { rebuildStrip(); updateFrameUI(); }
+    if (did.all) goTo(proj.current, !vr.active); else if (proj.frames.length && !playing) setModelTimes(proj.current);
+    displayDirty = true; if (did.scene || did.env) markAllThumbs();
+    if (did.layers || did.scene || did.all) stalePane = true;
+    vr.shadows?.(); if (!share.guest && did.any) saveSoon();
+  },
+  show: function show(i) { if (stroke) { setTimeout(show, 100, i); return; } if (playing) stopPlay(); goTo(i, false); },
+  playing: (on, i) => { if (on) { if (vr.inModel?.() || playing) return; if (i >= 0) goTo(i, false); startPlay(); } else { if (playing) stopPlay(); if (i >= 0 && !vr.inModel?.()) goTo(i, false); } },
+  recTogether: (m, lag) => vr.recWith(m, lag), recOver: (m) => vr.recOver(m), recAsked: () => vr.recAsked(),
+  putAway: async () => { if (playing) stopPlay(); vr.leaveModel?.(); await saveNow(); while (saving) await new Promise((r) => setTimeout(r, 50)); return proj.id; },
+  blank: (id) => {
+    if (vr.inModel?.()) vr.leaveModel(); selectModel(null); clearScene(); clearTimeout(saveTimer);
+    mediaSheets.clear(); for (const m of proj.media) URL.revokeObjectURL(m.url); proj.media = []; proj.id = id; proj.name = 'Shared scene'; proj.layers = [newLayer('Ink')]; proj.activeLayer = proj.layers[0].id; proj.current = 0;
+    $('saveStatus').textContent = 'In a friend’s session';
+  },
+  ready: () => { proj.activeLayer = (proj.layers.filter((l) => !l.media).pop() || proj.layers[0]).id; toast("You're in! Everything you do shows up for your friend too."); },
+  backToMine: async (id) => { const list = await projList(); if (id && list.some((p) => p.id === id)) await openProject(id, { save: false }); else await openSpace(); },
+});
+let stalePane = false; // a page that changed is redrawn when nobody is pressing on it
+setInterval(() => { if (!stalePane || vr.pressing?.() || document.activeElement?.matches?.('input[type=text],input:not([type]),input[type=range]')) return; stalePane = false; if (activeTab === 'Scene') renderScenePane(); if (activeTab === 'Layers') renderLayersPane(); }, 250);
+async function keepCopy() {
+  const list = await projList(); if (list.length >= MAX_PROJECTS) { toast('You already have 10 projects. Delete one first, after you leave.'); return; }
+  const id = proj.id; while (saving) await new Promise((r) => setTimeout(r, 50));
+  share.guest = false; const copy = saveNow; proj.id = uid(); const last = await kvGet(lastKey());
+  try { await copy(); toast('Saved a copy to your projects'); } finally { await kvPut(lastKey(), last); proj.id = id; share.guest = true; }
+}
+let dialed = null;
+/** Draws the Friends page, on the opening screen, in the VR menu and in the flat app's pop-up. */
+function renderFriends() {
+  const n = share.net, btn = (t, fn, cls = '') => h('button', { type: 'button', class: 'btn ' + cls, onclick: fn }, t), row = (...k) => h('div', { class: 'row', style: 'margin-bottom:10px' }, ...k), note = (t) => h('p', { class: 'note', style: 'margin:0 0 10px' }, t);
+  const make = () => {
+    if (n.state === 'off' && dialed === null) {
+      const nm = h('input', { class: 'proj', type: 'text', maxlength: 16, placeholder: 'Your name', 'aria-label': 'Your name', autocomplete: 'off' }); nm.value = recall('friendName', '') || user?.name || '';
+      nm.addEventListener('input', () => store('friendName', nm.value.trim())); nm.addEventListener('keydown', (e) => e.stopPropagation());
+      return [row(btn('Make session', () => n.make(), 'primary'), btn('Join session', () => { dialed = ''; renderFriends(); })), note('Make and act in one scene together, up to 3 people. You can hear each other, so your microphone turns on.'), row(nm)];
+    }
+    if (n.state === 'off') {
+      const add = (d) => { if (dialed === null || dialed.length > 3) return; dialed += d; if (dialed.length === 4) { const c = dialed; dialed = null; n.join(c); } renderFriends(); };
+      return [h('h3', {}, 'Code: ' + [0, 1, 2, 3].map((i) => dialed[i] || '_').join(' ')), ...[[1, 2, 3], [4, 5, 6], [7, 8, 9]].map((r) => h('div', { class: 'row pad' }, ...r.map((d) => btn(String(d), () => add(String(d)))))),
+        h('div', { class: 'row pad' }, btn('Back', () => { dialed = null; renderFriends(); }), btn('0', () => add('0')), btn('Erase', () => { dialed = dialed.slice(0, -1); renderFriends(); }))];
+    }
+    if (n.state !== 'on') return [h('h3', {}, { starting: 'Making a session…', finding: `Looking for ${n.code}…`, asking: 'Found it. Waiting for your friend to let you in…', again: 'Wi-Fi hiccup. Getting you back in…' }[n.state]), row(btn('Cancel', () => n.stop('')))];
+    const out = [h('h3', {}, `Code: ${n.code.split('').join(' ')}`)];
+    if (n.host() && n.people.size < 2) out.push(note('Tell your friends this code. They press Join session on the opening screen.'));
+    for (const w of n.waiting) out.push(h('h3', {}, `${w.name || 'A friend'} wants to join`), row(btn('Let them in', () => n.letIn(w), 'primary'), btn('No', () => n.refuse(w))));
+    out.push(note(['You', ...[...n.people].map(([who, p]) => p.name + (who === 0 ? ' (made this session)' : ''))].join(', ')));
+    if (share.loading()) out.push(note(`Still loading ${share.loading()} ${share.loading() === 1 ? 'thing' : 'things'}…`));
+    out.push(row(n.voiceOk ? btn(n.muted ? 'My mic: off' : 'My mic: on', () => n.mute(!n.muted)) : note('Your microphone is off. You can still hear your friends.'), share.guest ? btn('Save a copy', keepCopy) : '', btn(n.host() ? 'End session' : 'Leave', () => n.stop(''))));
+    return out;
+  };
+  for (const el of document.querySelectorAll('.friends-ui')) { if (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && n.state === 'off' && dialed === null && el.childElementCount) continue; el.replaceChildren(...make()); }
+  vr.repaint?.();
+}
 const vr = createVR({
   renderer, scene, proj, brush, PALETTE, previewCanvas, makeCamBody, store, recall, setTool, setColor,
   lockDist: 6,
@@ -4458,7 +4608,7 @@ const vr = createVR({
   filmFrom: (p, q) => { camera.position.copy(p); camera.quaternion.copy(q); syncControllersFromCamera(); updateFrameCamera(); },
   // the normal app's own panels, shown on the VR menu
   openPage: (p) => { vrPage = p; if (p === 'Files') renderFilesPane(); showTab(['Brush', 'Layers', 'Scene'].includes(p) ? p : 'Layers'); }, // Brush is slow to redraw, so it's only open when you look at it
-  pageEls: (p) => (p === 'Files' ? [projHead, $('projName'), $('projectsBtn'), $('newBtn'), $('acctBtn'), filesPane] : p === 'Time' ? [document.querySelector('.tbar'), $('addFrameBtn'), $('updateCamBtn'), strip] : [$('pane' + p)]),
+  pageEls: (p) => (p === 'Friends' ? [$('paneFriends')] : p === 'Files' ? [projHead, $('projName'), $('projectsBtn'), $('newBtn'), $('acctBtn'), filesPane] : p === 'Time' ? [document.querySelector('.tbar'), $('addFrameBtn'), $('updateCamBtn'), strip] : [$('pane' + p)]),
   dialog: () => (scrim.classList.contains('open') ? dlg : null),
   // Select tool: pick by pointing, then move, turn and size with the same handles as the normal app
   gizmo,
@@ -4485,7 +4635,7 @@ const vr = createVR({
   whenReady: () => started,
   projKey: () => `${proj.id}:${proj.W}x${proj.H}`,
   // whatever is picked (model, light, camera, drawing) can be held with the grips
-  grabTarget: () => (tool === 'camera' && gizmo.object) || null,
+  grabTarget: () => (tool === 'camera' && !takenBy() && gizmo.object) || null,
   canResize: (o) => o === artPivot || o === selectedModel?.root,
   grabStart: () => { gizmo.dispatchEvent({ type: 'dragging-changed', value: true }); gizmo.dispatchEvent({ type: 'mouseDown' }); },
   grabMove: () => gizmo.dispatchEvent({ type: 'objectChange' }),
@@ -4494,7 +4644,7 @@ const vr = createVR({
   skyParts: () => [sky, stars, moonDisc, clouds],
   skyStamp: () => JSON.stringify(proj.env) + (proj.env.lapse ? timeAt(proj.current) : ''),
   // posing: the picked character's bones
-  rig: () => (tool === 'camera' && !playing && selectedModel?.rig && selectedModel.visible ? selectedModel.rig : null),
+  rig: () => (tool === 'camera' && !playing && selectedModel?.rig && selectedModel.visible && !takenBy() ? selectedModel.rig : null),
   rigRoot: () => selectedModel?.root,
   /** Called when a bone is first grabbed. A built-in animation stops, and the character stays as it looks right now. */
   poseStart: () => {
@@ -4507,8 +4657,8 @@ const vr = createVR({
   poseEnd: () => { const m = selectedModel; if (!m?.rig) return; if (m.wasAnimated) { m.wasAnimated = false; const now = readPose(m.rig); m.animate = true; writePose(m.rig, now); } keepPose(m); refreshSkin(m.root); },
   resetPose: () => { const m = selectedModel; if (!m?.rig) return; m.animate = false; writePose(m.rig, basePose(m)); keepPose(m, 'reset pose'); },
   // hop in model
-  people: () => models.filter((m) => m.rig && m.visible),
-  pickedModel: () => (selectedModel?.rig ? selectedModel : null),
+  people: () => models.filter((m) => m.rig && m.visible && m.rider === undefined),
+  pickedModel: () => (selectedModel?.rig && !(selectedModel.rider !== undefined && (toast(`${friendName(selectedModel.rider)} is in ${selectedModel.name}`), true)) ? selectedModel : null),
   beStart: (m) => {
     selectModel(null);
     const was = { animate: m.animate };
@@ -4531,12 +4681,12 @@ const vr = createVR({
   micMark: () => mic?.mark(),
   micTake: (seconds) => { const t = mic?.take(seconds) || null; micClose(); return t; },
   /** The mouth of the character you're inside: your voice right now, or the line it already has. */
-  beTalk: (m) => talk(m, proj.current, mic ? mic.live() : null),
+  beTalk: (m) => { mouthNow = mic ? mic.live() : null; talk(m, proj.current, mouthNow); }, mouthNow: () => mouthNow,
   hear: (i) => { stopSounds(); if (hasSound()) startSounds(i); }, hush: stopSounds,
   lineOn: () => !!line, lineStop: stopLine,
   beRecord: (m, was, from, poses, again, take) => {
     const before = proj.frames, end = from + poses.length;
-    if (again) proj.frames = before.filter((f, i) => i < end || !again.added.includes(f) || f.sheets.length); // the last take was longer
+    if (again) proj.frames = before.filter((f, i) => i < end || !again.added.includes(f) || f.sheets.length || Object.keys(f.poses).some((k) => k !== m.id)); // the last take was longer
     const kept = proj.frames, old = before.map((f) => f.poses[m.id] || null), cam = proj.frames[proj.frames.length - 1], wasAnimated = was.animate;
     const added = [];
     while (from + poses.length > proj.frames.length + added.length) added.push(newFrame({ ...cam.cam, p: [...cam.cam.p], q: [...cam.cam.q] }, cam.camId));
@@ -4553,6 +4703,11 @@ const vr = createVR({
   play: () => { if (!playing) startPlay(); }, stop: () => { if (playing) stopPlay(); },
   sceneMoves: () => proj.env.lapse || models.some((m) => m.face && voicesOf(m).length) || models.some((m) => m.rig && proj.frames.some((f) => f.poses[m.id])) || models.some((m) => m.mixer && m.animate),
   // scene cameras: the same ones as Hop in camera / Add camera in the normal app
+  // friends
+  friendsGroup: people.group,
+  friendsInfo: () => ({ on: share.on, code: share.net.code, count: share.net.people.size + 1, asks: share.net.waiting.length, state: share.net.state }),
+  recTogether: () => share.on && share.net.people.size > 0, recAll: () => share.recAll, setRecAll: (v) => { share.recAll = v; },
+  recSay: (m) => share.say(m), frameId: (i) => proj.frames[i]?.id, frameIndex: (id) => proj.frames.findIndex((f) => f.id === id),
   camLabel: () => ({ inside: !!hopped, name: hopped?.name || '', count: sceneCams.length }),
   hoppedCam: () => hopped,
   aimCamera: (p, q) => { camera.position.copy(p); camera.quaternion.copy(q); camera.updateMatrixWorld(true); },
@@ -4588,10 +4743,11 @@ const vr = createVR({
   strokeEnd: () => endStroke(), fill: floodFill,
   strokeOpacity: () => (stroke ? proj.layers[layerIndex(stroke.layerId)]?.opacity ?? 1 : null),
   composite: renderDisplay,
-  advance: () => { if (playing) advancePlay(); gizmo.visible = !playing && tool === 'camera' && !!gizmo.object; syncHoppedCam(); syncSheets(); if (vrPage === 'Time' && sideThumb()) vr.repaint(); },
+  advance: (dt) => { friendsTick(dt); if (playing) advancePlay(); gizmo.visible = !playing && tool === 'camera' && !!gizmo.object; syncHoppedCam(); syncSheets(); if (vrPage === 'Time' && sideThumb()) vr.repaint(); },
   before: () => { vrCover.hidden = true; if (playing) stopPlay(); closeDlg(); dropArt(); if (tool === 'camera' || tool === 'picker') setTool('brush'); stopOrbitGlide(); vrTab = activeTab; gizmoWas = []; gizmo.traverse((o) => { if (o.renderOrder === Infinity) { gizmoWas.push(o); o.renderOrder = 870; } }); gizmo.size = 0.55; }, // handles stay behind the menu
   after: () => { showCover(); for (const o of gizmoWas) o.renderOrder = Infinity; gizmo.size = 1; gizmo.camera = camera; if (box.firstChild !== glc) box.prepend(glc); if (playing) stopPlay(); showTab(vrTab); applyEnv(timeAt(proj.current)); layoutBox(); setTool(tool); markAllThumbs(); goTo(proj.current); rebuildStrip(); saveSoon(); offerExports(); },
 });
+renderFriends();
 /* On a headset this page is just a door: one press anywhere and you're in VR.
    (Browsers don't let a page start VR with no press at all, but it's tried first in case yours does.) */
 const vrCover = $('vrCover'), vrGo = $('vrGo');
@@ -4601,6 +4757,8 @@ async function goVR() {
   try { await vr.enter(); } catch (e) { console.warn('VR', e); vrGo.textContent = 'Press again to enter VR'; }
 }
 async function showCover() { if (!flatView && await vr.supported()) vrCover.hidden = false; }
+$('friendsCover').addEventListener('click', (e) => e.stopPropagation());
+$('friendsBtn').addEventListener('click', () => openDlg((d) => { const box = h('div', { class: 'friends-ui' }); d.append(h('h2', { id: 'dlgTitle' }, 'Friends'), box, h('div', { class: 'acts' }, h('button', { type: 'button', class: 'btn', onclick: () => closeDlg() }, 'Close'))); renderFriends(); }));
 $('vrFlat').addEventListener('click', (e) => { e.stopPropagation(); flatView = true; vrCover.hidden = true; });
 vrCover.addEventListener('click', goVR);
 (async () => {
