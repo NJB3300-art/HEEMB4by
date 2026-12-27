@@ -190,28 +190,31 @@ export function createVR(app) {
   const showHead = (on) => be?.me.head.scale.copy(on ? be.headScale || be.me.head.scale : (be.headScale ||= be.me.head.scale.clone(), new THREE.Vector3(1e-4, 1e-4, 1e-4)));
   /* recording: the character's pose is kept for every frame that goes by, at the project's own speed */
   const MAX_REC = 60; // seconds
+  let voiceOn = app.recall('vrVoice', true); // record what you say along with your moves
   function startRecord() {
     if (!be || be.rec) return;
     if (be.wrote && be.wrote.from !== proj.current) app.showFrame(be.wrote.from);
-    be.rec = { from: proj.current, poses: [], at: -3, said: 9 };
+    const r = (be.rec = { from: proj.current, poses: [], at: -3, said: 9, voice: voiceOn, wait: voiceOn });
     if (menuOpen) toggleMenu();
+    if (voiceOn) app.micOpen().then(() => { if (be?.rec !== r) app.micClose(); }, (e) => { r.voice = false; if (be?.rec === r) vr.toast(`${app.micWhy(e)}. Recording your moves only.`); }).finally(() => { r.wait = false; });
   }
   function stopRecord(show = true) {
     const r = be?.rec; if (!r) return;
-    be.rec = null;
+    be.rec = null; app.hush();
+    const take = r.voice && r.poses.length > 1 ? app.micTake(r.poses.length / app.fps()) : null; app.micClose();
     if (r.poses.length > 1) {
       const last = be.wrote; // recording again replaces the last take
       be.wrote = { from: r.from, yaw: r.yaw }; be.first = r.poses[0][be.m.rig.length];
-      be.wrote.take = app.beRecord(be.m, be.was, r.from, r.poses, last?.from === r.from ? last.take : null);
-      vr.toast(`Recorded ${r.poses.length} frames. Press Watch it to see it.`);
+      be.wrote.take = app.beRecord(be.m, be.was, r.from, r.poses, last?.from === r.from ? last.take : null, take);
+      vr.toast(r.voice && !take ? "Recorded your moves, but I didn't hear a voice" : `Recorded ${take ? 'your moves and voice' : `${r.poses.length} frames`}. Press Watch it to see it.`);
     } else vr.toast('Nothing recorded');
     if (show && !menuOpen) toggleMenu();
   }
   function recordTick(dt) {
-    const r = be.rec; if (!r) return;
+    const r = be.rec; if (!r || r.wait) return;
     r.at += dt;
     if (r.at < 0) { const s = Math.ceil(-r.at); if (s !== r.said) { r.said = s; for (const c of ctrls) buzz(c, 0.5, 40); } return; }
-    if (!r.poses.length) { for (const c of ctrls) buzz(c, 0.9, 140); r.yaw = be.me.at.yaw; }
+    if (!r.poses.length) { for (const c of ctrls) buzz(c, 0.9, 140); r.yaw = be.me.at.yaw; if (r.voice) app.micMark(); else app.hear(r.from); } // without your voice, the lines that are already there play so you can act to them
     const want = Math.floor(r.at * app.fps()) + 1;
     if (r.poses.length < want) { const pose = app.beSnapshot(be.m); while (r.poses.length < want) r.poses.push(pose); app.showFrame(r.from + r.poses.length - 1); }
     if (r.at > MAX_REC) stopRecord();
@@ -219,7 +222,7 @@ export function createVR(app) {
   /** Runs once per picture: your head and hands go in, the character's pose comes out. */
   function beTick(dt) {
     if (!be) return;
-    if (!app.people().includes(be.m)) { be = null; rig.scale.setScalar(1); return; } // it was deleted or hidden
+    if (!app.people().includes(be.m)) { be = null; app.micClose(); app.hush(); rig.scale.setScalar(1); return; } // it was deleted or hidden
     const by = ahead(), hands = [null, null];
     for (const c of ctrls) {
       const h = c.userData.handed; if (!c.userData.src || (h !== 'left' && h !== 'right')) continue;
@@ -232,6 +235,7 @@ export function createVR(app) {
     be.tallFor = headP.y - be.floor > be.me.eye * 1.1 ? be.tallFor + dt : 0;
     if (be.tallFor > 1.2) { be.tallFor = 0; fitSize(); }
     recordTick(dt);
+    if (be) app.beTalk(be.m);
     if (frameNo % 2 === 0) shadowsDue = Math.max(1, shadowsDue);
   }
 
@@ -243,11 +247,11 @@ export function createVR(app) {
   let signKey = '';
   function drawSign() {
     const r = be?.rec; sign.visible = !!r; if (!r) return;
-    const t = r.at < 0 ? String(Math.ceil(-r.at)) : `REC ${Math.floor(r.at / 60)}:${String(Math.floor(r.at % 60)).padStart(2, '0')}`;
+    const t = r.wait ? 'Allow mic' : r.at < 0 ? String(Math.ceil(-r.at)) : `REC ${Math.floor(r.at / 60)}:${String(Math.floor(r.at % 60)).padStart(2, '0')}`;
     if (t === signKey) return; signKey = t;
     const c = signC.getContext('2d'); c.clearRect(0, 0, 384, 128);
     c.fillStyle = 'rgba(4,18,31,0.72)'; c.beginPath(); c.roundRect(0, 0, 384, 128, 56); c.fill();
-    c.font = `700 ${r.at < 0 ? 92 : 58}px Hind, "Segoe UI", sans-serif`; c.textBaseline = 'middle'; c.textAlign = 'center'; c.fillStyle = '#fff';
+    c.font = `700 ${r.at < 0 && !r.wait ? 92 : 58}px Hind, "Segoe UI", sans-serif`; c.textBaseline = 'middle'; c.textAlign = 'center'; c.fillStyle = '#fff';
     if (r.at >= 0) { c.fillStyle = '#ff4d4d'; c.beginPath(); c.arc(56, 62, 20, 0, 7); c.fill(); c.fillStyle = '#fff'; }
     c.fillText(t, r.at < 0 ? 192 : 218, 70); signT.needsUpdate = true;
   }
@@ -365,7 +369,7 @@ export function createVR(app) {
     const dialog = app.dialog();
     if (dialog) panel.show('dialog', [dialog]); else if (page !== 'quick') panel.show(page, app.pageEls(page));
     const l = activeLayer(), t = app.tool(), msg = performance.now() < noteUntil ? note : '';
-    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, app.canColor(), !!app.rig(), boneMode, be?.m.name, !!be?.behind, !!be?.rec, !!be?.wrote, app.people().length, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
+    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, app.canColor(), app.canTalk(), voiceOn, !!app.rig(), boneMode, be?.m.name, !!be?.behind, !!be?.rec, !!be?.wrote, app.people().length, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
     if (key === menuKey) return;
     menuKey = key; hits = [];
     g.clearRect(0, 0, MW, MH);
@@ -412,10 +416,10 @@ export function createVR(app) {
     if (be) {
       row(978, 84, [be.rec ? { id: 'be-rec', label: '■ Stop recording', kind: 'lime', w: 1.6, fn: () => stopRecord() } : { id: 'be-rec', label: '● Record', kind: 'lime', w: 1.6, fn: startRecord },
         { id: 'be-watch', label: 'Watch it', w: 1.1, off: !be.wrote || !!be.rec, fn: () => leaveModel(true) }, { id: 'be-keep', label: 'Save this pose', w: 1.4, off: !!be.rec, fn: () => { app.beKeep(be.m, be.was); be.kept = true; vr.toast(`Pose saved on frame ${proj.current + 1}`); } }]);
-      row(1078, 84, [{ id: 'be-eyes', label: 'My eyes', on: !be.behind, fn: () => setBehind(false) }, { id: 'be-behind', label: 'From behind', w: 1.2, on: !!be.behind, fn: () => setBehind(true) }, { id: 'be-fit', label: 'Fix my height', w: 1.3, fn: () => { fitSize(); vr.toast('Your height matches again'); } }]);
+      row(1078, 84, [{ id: 'be-eyes', label: 'My eyes', on: !be.behind, fn: () => setBehind(false) }, { id: 'be-behind', label: 'From behind', w: 1.2, on: !!be.behind, fn: () => setBehind(true) }, { id: 'be-voice', label: voiceOn ? 'My voice: on' : 'My voice: off', w: 1.3, on: voiceOn, off: !!be.rec, fn: () => { voiceOn = !voiceOn; app.store('vrVoice', voiceOn); vr.toast(voiceOn ? 'Your voice gets recorded with your moves' : 'Only your moves get recorded. Lines that are already there play along.'); } }, { id: 'be-fit', label: 'Fix my height', w: 1.3, fn: () => { fitSize(); vr.toast('Your height matches again'); } }]);
     } else if (t === 'camera') {
       const mode = (m, label, off) => ({ id: 'g-' + m, label, on: !!got && giz.mode === m, off: !got || off, fn: () => app.setMode(m) });
-      row(978, 84, [mode('translate', 'Move'), mode('rotate', 'Turn'), mode('scale', 'Size', !got?.resize), { id: 'g-less', label: 'Smaller', off: !got?.resize, fn: () => app.scalePicked(1 / 1.15) }, { id: 'g-more', label: 'Bigger', off: !got?.resize, fn: () => app.scalePicked(1.15) }, { id: 'g-color', label: 'Color', kind: 'lime', off: !app.canColor(), fn: () => { openPage('Scene'); panel.jump('Model color'); } }]);
+      row(978, 84, [mode('translate', 'Move'), mode('rotate', 'Turn'), mode('scale', 'Size', !got?.resize), { id: 'g-less', label: 'Smaller', off: !got?.resize, fn: () => app.scalePicked(1 / 1.15) }, { id: 'g-more', label: 'Bigger', off: !got?.resize, fn: () => app.scalePicked(1.15) }, { id: 'g-color', label: 'Color', kind: 'lime', off: !app.canColor(), fn: () => { openPage('Scene'); panel.jump('Model color'); } }, { id: 'g-voice', label: 'Voice', kind: 'lime', off: !app.canTalk(), fn: () => { openPage('Scene'); panel.jump('Voice'); } }]);
       const bone = (id, label) => ({ id: 'b-' + id, label, px: 29, w: 1.15, on: boneMode === id, fn: () => { boneMode = id; app.store('vrBones', id); vr.toast({ pull: 'Pull a hand or foot and the limb follows', turn: 'Grab a dot and turn your hand', move: 'Grab a dot and slide that bone' }[id]); } });
       row(1078, 84, app.rig() ? [bone('pull', 'Pull limb'), bone('turn', 'Turn bone'), bone('move', 'Move bone'), { id: 'b-reset', label: 'Reset pose', px: 29, w: 1.15, fn: () => { app.resetPose(); shadowsDue = 3; } }, { id: 'g-all', label: 'More', px: 29, w: 0.8, fn: () => openPage(got.page) }, { id: 'g-done', label: 'Done', px: 29, w: 0.8, fn: () => app.unpick() }] : got ? [{ id: 'g-left', label: '⟲ 15°', fn: () => app.spinPicked(15) }, { id: 'g-right', label: '⟳ 15°', fn: () => app.spinPicked(-15) },
         ...(got.cam ? [{ id: 'g-hop', label: 'Hop in', kind: 'lime', w: 1.2, fn: () => hopInto(got.cam) }] : []),

@@ -8,7 +8,9 @@ import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUnifo
 import { colorWheel } from '../colorwheel.js';
 import { createVR } from './vr.js';
 import { partsOf, ownColor, showPaint, paintPart, partHit } from './paint.js';
-import { findBones, facing, readPose, writePose, mixPose, refreshSkin } from './poser.js';
+import { mouthTrack, mouthAt, openMic } from './voice.js';
+import { findFace } from './face.js';
+import { findBones, facing, readPose as readBones, writePose, mixPose, refreshSkin } from './poser.js';
 import { ACCEPT, MODEL_FORMATS, ext, groupFiles, parseModel, normalize, setRenderer } from '../importers.js';
 import { BRUSHES, BRUSH_BY_ID, CATEGORIES, DEFAULTS as BRUSH_DEFAULTS, EDITABLE, beginStroke, strokePoint, endStroke as finishEngine, preview, clearPreviews, registerBrush, unregisterBrush } from '../brushes.js';
 
@@ -388,7 +390,7 @@ async function addModelFromFiles(entry, saved) {
     clip: saved?.clip ?? 0, clips: animations, mixer: null, rig: findBones(object), base: null, posed: false,
   };
   if (m.rig) object.traverse((o) => { if (o.isSkinnedMesh) o.frustumCulled = false; }); // a raised arm shouldn't make the body vanish
-  m.paint = saved?.paint || {}; showPaint(m);
+  m.paint = saved?.paint || {}; showPaint(m); m.mouth = saved?.mouth || {};
   if (saved?.inner) applyTransform(inner, saved.inner);
   if (saved?.transform) applyTransform(root, saved.transform);
   if (animations.length) {
@@ -448,6 +450,25 @@ function selectModel(m) {
   renderScenePane();
 }
 
+/* ---------- voices: a sound layer with media.voice belongs to a character, and its mouth follows it */
+const readPose = (rig) => { models.find((m) => m.rig === rig)?.face?.rest(); return readBones(rig); }; // a talking jaw isn't part of the pose
+const faceOf = (m) => (m.face === undefined ? (m.face = findFace(m)) : m.face);
+const voicesOf = (m) => proj.layers.filter((l) => l.media?.voice === m.id && l.media.kind === 'audio');
+/** Shapes the mouth for a picture. now: a mouth to show instead of the recorded lines. */
+function talk(m, frameIndex, now = null) {
+  const voices = now ? null : voicesOf(m);
+  if (!now && !voices.length) { m.face?.rest(); return; }
+  const face = faceOf(m); if (!face) return;
+  let v = now;
+  if (!v) for (const l of voices) {
+    const md = mediaById(l.media.id); if (!l.visible || !md?.buffer) continue;
+    md.mouth ||= mouthTrack(md.buffer);
+    const a = mouthAt(md.mouth, (frameIndex - (l.media.start || 0)) / proj.fps, 1 / proj.fps);
+    if (a && (!v || a.o + a.w + a.r + a.t > v.o + v.w + v.r + v.t)) v = a;
+  }
+  const k = m.mouth?.gain ?? 1, c = (x) => Math.min(1, x * k);
+  face.set(v ? { o: c(v.o), w: c(v.w), r: c(v.r), t: c(v.t) } : { o: 0, w: 0, r: 0, t: 0 });
+}
 function setModelTimes(frameIndex) {
   if (proj.env.lapse) applyEnv(timeAt(frameIndex));
   const t = frameIndex / proj.fps;
@@ -465,6 +486,7 @@ function setModelTimes(frameIndex) {
       m.posed = !!pose;
       putPlace(m, pose?.[m.rig.length]);
     }
+    talk(m, frameIndex);
   }
 }
 /** The pose a character holds on a frame: the last one set on it or a frame before it. */
@@ -2889,7 +2911,7 @@ function renderScenePane() {
         check('Play its animation with the frames', m.animate, (v) => { m.animate = v; setModelTimes(proj.current); markAllThumbs(); saveSoon(); }),
         h('div', { class: 'row' }, h('span', { class: 'note' }, 'Clip'), sel)));
     }
-    p.append(sect, colorSection(m));
+    p.append(sect, colorSection(m), m.kind === 'sample' ? '' : voiceSection(m));
   }
 
   p.append(lightsSection(), skySection());
@@ -2929,6 +2951,99 @@ function renderScenePane() {
     slider('Lens (field of view)', camera.fov, 15, 110, 1, (v) => { camera.fov = v; camera.updateProjectionMatrix(); }, (v) => v + '°'),
     slider('Walk speed', fly.speed, 0.5, 30, 0.5, (v) => { fly.speed = v; }, (v) => v + ' m/s'),
     h('p', { class: 'note' }, 'Each frame remembers the camera, including the lens. Change the view, then use “Camera moved: update frame” to save it to the current frame. Frames added while inside a camera put you back inside it.')));
+}
+
+/* ---------- recording a character's lines */
+let mic = null, line = null; // line: a line being recorded without hopping in
+function micWhy(e) { return /NotAllowed|Security/.test(e?.name) ? 'The microphone is blocked. Allow it for this page in your browser' : 'No microphone was found'; }
+async function micOpen() { micClose(); const ac = audioCtx(); if (!ac) throw new Error('no sound'); const got = await openMic(ac); micClose(); mic = got; return true; }
+function micClose() { mic?.close(); mic = null; }
+/** A recorded line as a sound layer of its own, not in the project yet. */
+function voiceLayer(m, take, from) {
+  proj.voiceCount = Math.max(proj.voiceCount || 0, ...proj.layers.map((l) => +/^Voice (\d+)/.exec(l.name)?.[1] || 0)) + 1;
+  const who = m.name.replace(/\.[a-z0-9]+$/i, '').slice(0, 18), name = `Voice ${proj.voiceCount}: ${who}`;
+  const md = { id: uid(), kind: 'audio', name: `${name}.wav`, blob: take.blob, url: URL.createObjectURL(take.blob), canvas: makeCanvas(), dur: take.buffer.duration, buffer: take.buffer, shownT: -1, seeking: false, wantT: null, waiters: [] };
+  proj.media.push(md);
+  const l = newLayer(name); l.media = { id: md.id, kind: 'audio', start: from, vol: 1, voice: m.id, mic: true };
+  return l;
+}
+/** Puts a recorded line in, in place of what the same character said on those frames before. Returns how to put it back. */
+function putVoice(m, l, from, end) {
+  const was = [...proj.layers], active = proj.activeLayer;
+  const now = was.filter((x) => !(x.media?.mic && x.media.voice === m.id && x.media.start >= from && x.media.start < end));
+  now.splice(Math.max(0, now.findIndex((x) => x.id === active)) + 1, 0, l);
+  const set = (list) => { proj.layers = [...list]; if (!proj.layers.some((x) => x.id === proj.activeLayer)) proj.activeLayer = proj.layers.find((x) => !x.media)?.id || proj.layers[0].id; layersChanged(); };
+  return { put: () => set(now), undo: () => { set(was); proj.activeLayer = active; } };
+}
+const sayTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+async function startLine(m) {
+  if (line) return;
+  if (playing) stopPlay();
+  line = { m, from: proj.current, at: -3, wait: true };
+  if (activeTab === 'Scene') renderScenePane();
+  const mine = line;
+  try { await micOpen(); } catch (e) { if (line === mine) { line = null; toast(micWhy(e)); renderScenePane(); } return; }
+  if (line !== mine) { micClose(); return; }
+  line.wait = false; let last = performance.now(), said = 0;
+  line.timer = setInterval(() => { // (a timer, because a page's own picture clock stops while the headset is in VR)
+    const t = performance.now(), dt = (t - last) / 1000; last = t;
+    if (line !== mine || !models.includes(m)) { clearInterval(mine.timer); if (line === mine) { line = null; micClose(); renderScenePane(); } return; }
+    const before = line.at; line.at += dt;
+    if (line.at < 0) { const n = Math.ceil(-line.at); if (n !== said) { said = n; toast(`${n}…`); if (line.label) line.label.textContent = `Get ready… ${n}`; } return; }
+    if (before < 0) { mic.mark(); toast('Talk now'); }
+    const i = line.from + Math.floor(line.at * proj.fps);
+    if (i < proj.frames.length && i !== proj.current) goTo(i, !vr.active); // what's already there plays along
+    if (!m.live) talk(m, proj.current, mic.live());
+    const text = `■ Stop (${sayTime(line.at)})`; if (line.label && line.label.textContent !== text) line.label.textContent = text;
+    if (line.at > 120) stopLine();
+  }, 40);
+}
+function stopLine() {
+  const L = line; if (!L) return;
+  line = null; clearInterval(L.timer);
+  const take = L.at > 0 && mic ? mic.take(L.at) : null, { m, from } = L; micClose();
+  if (!take) { goTo(from, !vr.active); toast(L.at > 0 ? "I didn't hear anything. Check your microphone and try again." : 'Stopped'); if (activeTab === 'Scene') renderScenePane(); return; }
+  const need = from + Math.ceil(take.buffer.duration * proj.fps), before = proj.frames, cam = before[before.length - 1], added = [];
+  while (before.length + added.length < need) added.push(newFrame({ ...cam.cam, p: [...cam.cam.p], q: [...cam.cam.q] }, cam.camId));
+  const v = putVoice(m, voiceLayer(m, take, from), from, need);
+  const done = () => { goTo(Math.min(from, proj.frames.length - 1), !vr.active); rebuildStrip(); markAllThumbs(); saveSoon(); if (activeTab === 'Scene') renderScenePane(); };
+  const put = () => { proj.frames = [...before, ...added]; v.put(); done(); };
+  put(); pushUndo('voice', () => { proj.frames = [...before]; v.undo(); done(); }, put);
+  toast(`Recorded ${take.buffer.duration.toFixed(1)} seconds. Press Play to hear it.`);
+}
+function voiceSection(m) {
+  const sect = h('div', { class: 'sect' }, h('h3', {}, 'Voice')), face = faceOf(m), voices = voicesOf(m);
+  const mine = line?.m === m;
+  const label = h('span', {}, mine ? (line.wait ? 'Waiting for the microphone…' : line.at < 0 ? 'Get ready…' : '■ Stop') : '● Record a line');
+  const rec = h('button', { type: 'button', class: 'btn primary', ...(line && !mine ? { disabled: true } : {}), onclick: () => (line ? stopLine() : startLine(m)) }, label);
+  if (mine) line.label = label;
+  sect.append(h('p', { class: 'note', style: 'margin:0 0 10px' }, face ? 'This character has a mouth, so it moves with your words.' : 'This character has no moving mouth, so your lines play as a voiceover.'),
+    h('div', { class: 'row', style: 'margin-bottom:10px' }, rec));
+  if (voices.length) {
+    const list = h('ul', { class: 'list', style: 'margin-bottom:10px' });
+    for (const l of voices) {
+      const md = mediaById(l.media.id);
+      const nm = h('button', { type: 'button', class: 'nm' }, l.name, h('small', {}, `frame ${(l.media.start || 0) + 1}, ${(md?.dur || 0).toFixed(1)} s`));
+      nm.addEventListener('click', () => { goTo(Math.min(l.media.start || 0, proj.frames.length - 1), !vr.active); if (!playing) startPlay(); });
+      const eye = h('button', { type: 'button', class: 'mini' + (l.visible ? '' : ' off'), 'aria-label': (l.visible ? 'Mute ' : 'Unmute ') + l.name }, svg(l.visible ? ICON.eye : ICON.eyeOff));
+      eye.addEventListener('click', () => { l.visible = !l.visible; layersChanged(); setModelTimes(proj.current); renderScenePane(); });
+      const del = h('button', { type: 'button', class: 'mini', 'aria-label': 'Remove ' + l.name }, svg(ICON.trash));
+      del.addEventListener('click', () => {
+        const at = proj.layers.indexOf(l), free = !l.media.mic; // an imported sound stays; it just stops being this character's voice
+        const go = (on) => { if (free) { if (on) l.media.voice = m.id; else delete l.media.voice; } else if (on) proj.layers.splice(at, 0, l); else { proj.layers.splice(proj.layers.indexOf(l), 1); if (proj.activeLayer === l.id) proj.activeLayer = proj.layers.find((x) => !x.media)?.id || proj.layers[0].id; } layersChanged(); setModelTimes(proj.current); if (activeTab === 'Scene') renderScenePane(); };
+        go(false); pushUndo('remove voice', () => go(true), () => go(false));
+      });
+      list.append(h('li', {}, eye, nm, del));
+    }
+    sect.append(list);
+  }
+  const others = proj.layers.filter((l) => l.media?.kind === 'audio' && !l.media.voice);
+  for (const l of others.slice(0, 6)) sect.append(h('div', { class: 'row', style: 'margin-bottom:8px' }, h('button', { type: 'button', class: 'btn', onclick: () => {
+    const go = (on) => { if (on) l.media.voice = m.id; else delete l.media.voice; markAllThumbs(); saveSoon(); setModelTimes(proj.current); if (activeTab === 'Scene') renderScenePane(); };
+    go(true); pushUndo('voice', () => go(false), () => go(true));
+  } }, `Use ${l.name} as its voice`)));
+  if (face && voices.length) sect.append(slider('Mouth movement', m.mouth?.gain ?? 1, 0.2, 2, 0.05, (v) => { m.mouth = { ...m.mouth, gain: v }; setModelTimes(proj.current); markAllThumbs(); saveSoon(); }, (v) => Math.round(v * 100) + '%'));
+  return sect;
 }
 
 /** Changing a model's color: all of it, or one part. */
@@ -3520,6 +3635,7 @@ async function saveNow() {
     await idb('readwrite', (s) => s.put(data, projKey(proj.id)));
     // poses live next to the project, so opening it in the regular app can't lose them
     await kvPut(`paint:${proj.id}`, Object.fromEntries(models.filter((m) => Object.keys(m.paint).length).map((m) => [m.id, m.paint])));
+    await kvPut(`mouth:${proj.id}`, Object.fromEntries(models.filter((m) => m.mouth?.gain !== undefined).map((m) => [m.id, m.mouth])));
     await kvPut(`poses:${proj.id}`, Object.fromEntries(proj.frames.filter((f) => Object.keys(f.poses).length).map((f) => [f.id, f.poses])));
     let thumb = null;
     try { const t = proj.frames[0]?.thumb; if (t && t.width) thumb = t.toDataURL('image/jpeg', 0.7); } catch { /* no thumbnail */ }
@@ -3576,8 +3692,9 @@ async function loadSaved(id) {
   const poses = (await kvGet(`poses:${id}`).catch(() => null)) || {};
   for (const f of proj.frames) f.poses = poses[f.id] || {};
   const paint = (await kvGet(`paint:${id}`).catch(() => null)) || {};
+  const mouths = (await kvGet(`mouth:${id}`).catch(() => null)) || {};
   for (const md of data.models || []) {
-    md.paint = paint[md.id];
+    md.paint = paint[md.id]; md.mouth = mouths[md.id];
     try {
       if (md.kind === 'sample') addSampleModel(md);
       else await addModelFromFiles({ name: md.name, files: md.files }, md);
@@ -3729,6 +3846,7 @@ async function deleteProject(id) {
     await kvDel(projKey(id));
     await kvDel(`poses:${id}`);
     await kvDel(`paint:${id}`);
+    await kvDel(`mouth:${id}`);
     list = (await projList()).filter((p) => p.id !== id);
     await kvPut(listKey(), list);
   } finally { switching = false; }
@@ -4408,14 +4526,23 @@ const vr = createVR({
   },
   beKeep: (m, was) => { m.live = false; const a = m.animate; m.animate = was.animate; const now = readPose(m.rig); keepPose(m, 'pose'); m.animate = a; writePose(m.rig, now); was.animate = false; m.live = true; },
   /** Writes a recording onto the timeline from frame `from`, adding frames at the end if it needs more. */
-  beRecord: (m, was, from, poses, again) => {
+  canTalk: () => tool === 'camera' && !!selectedModel && selectedModel.kind !== 'sample',
+  micOpen, micClose, micWhy,
+  micMark: () => mic?.mark(),
+  micTake: (seconds) => { const t = mic?.take(seconds) || null; micClose(); return t; },
+  /** The mouth of the character you're inside: your voice right now, or the line it already has. */
+  beTalk: (m) => talk(m, proj.current, mic ? mic.live() : null),
+  hear: (i) => { stopSounds(); if (hasSound()) startSounds(i); }, hush: stopSounds,
+  lineOn: () => !!line, lineStop: stopLine,
+  beRecord: (m, was, from, poses, again, take) => {
     const before = proj.frames, end = from + poses.length;
     if (again) proj.frames = before.filter((f, i) => i < end || !again.added.includes(f) || f.sheets.length); // the last take was longer
     const kept = proj.frames, old = before.map((f) => f.poses[m.id] || null), cam = proj.frames[proj.frames.length - 1], wasAnimated = was.animate;
     const added = [];
     while (from + poses.length > proj.frames.length + added.length) added.push(newFrame({ ...cam.cam, p: [...cam.cam.p], q: [...cam.cam.q] }, cam.camId));
-    const put = () => { proj.frames = [...kept, ...added]; if (again) again.used.forEach((f) => { delete f.poses[m.id]; }); poses.forEach((p, k) => { proj.frames[from + k].poses[m.id] = p; }); m.animate = false; done(); };
-    const undo = () => { added.forEach((f) => { delete f.poses[m.id]; }); proj.frames = [...before]; old.forEach((p, k) => { if (p) before[k].poses[m.id] = p; else delete before[k].poses[m.id]; }); m.animate = wasAnimated; done(); };
+    const v = take ? putVoice(m, voiceLayer(m, take, from), from, end) : null;
+    const put = () => { v?.put(); proj.frames = [...kept, ...added]; if (again) again.used.forEach((f) => { delete f.poses[m.id]; }); poses.forEach((p, k) => { proj.frames[from + k].poses[m.id] = p; }); m.animate = false; done(); };
+    const undo = () => { v?.undo(); added.forEach((f) => { delete f.poses[m.id]; }); proj.frames = [...before]; old.forEach((p, k) => { if (p) before[k].poses[m.id] = p; else delete before[k].poses[m.id]; }); m.animate = wasAnimated; done(); };
     const done = () => { goTo(Math.min(from, proj.frames.length - 1), false); rebuildStrip(); markAllThumbs(); saveSoon(); };
     put(); was.animate = false;
     pushUndo('recording', undo, put);
@@ -4424,7 +4551,7 @@ const vr = createVR({
   fps: () => proj.fps, frameCount: () => proj.frames.length,
   showFrame: (i) => { if (i < proj.frames.length && i !== proj.current) goTo(i, false); },
   play: () => { if (!playing) startPlay(); }, stop: () => { if (playing) stopPlay(); },
-  sceneMoves: () => proj.env.lapse || models.some((m) => m.rig && proj.frames.some((f) => f.poses[m.id])) || models.some((m) => m.mixer && m.animate),
+  sceneMoves: () => proj.env.lapse || models.some((m) => m.face && voicesOf(m).length) || models.some((m) => m.rig && proj.frames.some((f) => f.poses[m.id])) || models.some((m) => m.mixer && m.animate),
   // scene cameras: the same ones as Hop in camera / Add camera in the normal app
   camLabel: () => ({ inside: !!hopped, name: hopped?.name || '', count: sceneCams.length }),
   hoppedCam: () => hopped,
