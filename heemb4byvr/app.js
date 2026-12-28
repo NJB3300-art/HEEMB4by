@@ -3104,7 +3104,7 @@ function cutHere(front) {
 /* ---------- the voice changer: a character can have another voice. What you really said is always kept. */
 const changer = createChanger({ recall, store }), changed = new Map(), voiceBad = new Set();
 let changing = null, changerRest = 0; // { what, part, name }: what it's busy with
-const voiceNamed = (id) => changer.voices.find((v) => v.id === id);
+const voiceNamed = (id) => changer.voices.find((v) => v.id === id) || changer.voices.find((v) => v.id === String(id).replace(/-\d$/, '')); // there used to be three of each
 changer.load().then(() => { if (activeTab === 'Scene') renderScenePane(); vr.repaint(); });
 function changerSays(c) { changing = c; const t = changerText(); for (const e of document.querySelectorAll('.vc-say')) e.textContent = t; vr.repaint(); }
 const changerText = () => (!changing ? '' : changing.what === 'load' ? `Getting the voices ready, first time only… ${Math.round(changing.part * 100)}%` : `Changing your voice to ${changing.name}… ${Math.round(changing.part * 100)}%`);
@@ -3113,6 +3113,7 @@ const needsVoice = (m) => voicesOf(m).find((l) => (l.media.mic || l.media.raw) &
 async function syncVoices() {
   if (changing) return;
   await changer.load();
+  for (const m of voiceMine) { const v = m.mouth?.as && voiceNamed(m.mouth.as); if (v && v.id !== m.mouth.as) { m.mouth = { ...m.mouth, as: v.id }; saveSoon(); } }
   for (;;) {
     const m = voiceMine.find((x) => models.includes(x) && needsVoice(x)), l = m && needsVoice(m); if (!l || changing) break;
     const as = m.mouth?.as || null, rawId = l.media.raw || l.media.id, raw = mediaById(rawId), key = rawId + (as || ''), voice = as && voiceNamed(as);
