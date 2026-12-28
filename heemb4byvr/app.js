@@ -3193,7 +3193,7 @@ function voiceSection(m) {
     const as = m.mouth?.as || null, one = (id, name) => h('button', { type: 'button', class: 'btn', 'aria-pressed': String(as === id), style: as === id ? 'background:var(--bg-4)' : '', onclick: () => setVoice(m, id) }, name);
     sect.append(h('p', { class: 'note', style: 'margin:0 0 8px' }, 'Voice changer: pick who this character sounds like. Your lines change to that voice, and new ones do too.'),
       h('div', { class: 'row', style: 'margin-bottom:8px;flex-wrap:wrap' }, one(null, 'My own voice'), ...changer.voices.map((v) => one(v.id, v.name))),
-      as ? h('div', { class: 'row', style: 'margin-bottom:8px' }, h('button', { type: 'button', class: 'btn', onclick: () => hearVoice(as) }, `Hear a sample of ${voiceNamed(as)?.name || 'it'}`)) : null,
+      voiceNamed(as)?.clip ? h('div', { class: 'row', style: 'margin-bottom:8px' }, h('button', { type: 'button', class: 'btn', onclick: () => hearVoice(as) }, `Hear a sample of ${voiceNamed(as)?.name || 'it'}`)) : null,
       h('p', { class: 'note vc-say', style: 'margin:0 0 10px' }, changerText()));
   }
   if (voices.length) {
