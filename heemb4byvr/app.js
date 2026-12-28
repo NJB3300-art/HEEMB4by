@@ -10,7 +10,8 @@ import { createVR } from './vr.js';
 import { partsOf, ownColor, showPaint, paintPart, partHit } from './paint.js';
 import { createShare } from './share.js';
 import { createPeople, packMe, COLORS } from './people.js';
-import { mouthTrack, mouthAt, openMic } from './voice.js';
+import { mouthTrack, mouthAt, openMic, wav } from './voice.js';
+import { createChanger } from './voicechange.js';
 import { findFace } from './face.js';
 import { findBones, facing, readPose as readBones, writePose, mixPose, refreshSkin } from './poser.js';
 import { ACCEPT, MODEL_FORMATS, ext, groupFiles, parseModel, normalize, setRenderer } from '../importers.js';
@@ -27,6 +28,7 @@ const proj = {
   fps: 12,
   layers: [],
   frames: [],
+  takes: [], takeCount: 0,
   current: 0,
   activeLayer: null,
   env: { sky: '#bcd4f6', ground: true, grid: true, light: 1, groundColor: '#9fb78a', skyMode: 'dynamic', skyTop: '#4a7fd6', skyBottom: '#dcecff', time: 14, haze: 3, fog: 0, ambient: 1, sunTint: '#ffffff', lapse: false, lapseFrom: 6, lapseTo: 21 },
@@ -2998,14 +3000,151 @@ function voiceLayer(m, take, from) {
   const l = newLayer(name); l.media = { id: md.id, kind: 'audio', start: from, vol: 1, voice: m.id, mic: true };
   return l;
 }
+/** Is this what a character said, recorded on these frames? (a cut can make it start before the first frame) */
+const saidOn = (x, m, from, end) => !!x.media?.mic && x.media.voice === m.id && Math.max(0, x.media.start || 0) >= from && Math.max(0, x.media.start || 0) < end;
 /** Puts a recorded line in, in place of what the same character said on those frames before. Returns how to put it back. */
 function putVoice(m, l, from, end) {
   const was = [...proj.layers], active = proj.activeLayer;
-  const now = was.filter((x) => !(x.media?.mic && x.media.voice === m.id && x.media.start >= from && x.media.start < end));
-  now.splice(Math.max(0, now.findIndex((x) => x.id === active)) + 1, 0, l);
+  const now = was.filter((x) => !saidOn(x, m, from, end));
+  if (l) now.splice(Math.max(0, now.findIndex((x) => x.id === active)) + 1, 0, l);
   const set = (list) => { proj.layers = [...list]; if (!proj.layers.some((x) => x.id === proj.activeLayer)) proj.activeLayer = proj.layers.find((x) => !x.media)?.id || proj.layers[0].id; layersChanged(); };
   return { put: () => set(now), undo: () => { set(was); proj.activeLayer = active; } };
 }
+
+/* ---------- takes: every recording is kept, so you can go back to an earlier one */
+const MAX_TAKES = 30;
+let takesFor = null, takesDirty = false; // which project's takes are saved
+const takesChanged = () => { takesDirty = true; saveSoon(); vr.repaint(); };
+const takeAt = (t) => proj.frames.findIndex((f) => f.id === t.at);
+function packPoses(poses) {
+  const rows = Math.max(...poses.map((p) => p.length)), data = new Float32Array(poses.length * rows * 7).fill(NaN);
+  poses.forEach((p, i) => p.forEach((v, j) => { if (v) data.set(v, (i * rows + j) * 7); }));
+  return { data, rows };
+}
+const r5n = (v) => Math.round(v * 1e5) / 1e5;
+function takePose(t, i) {
+  const out = [];
+  for (let j = 0; j < t.rows; j++) { const o = (i * t.rows + j) * 7; out.push(Number.isNaN(t.data[o]) ? null : Array.from(t.data.subarray(o, o + 7), r5n)); }
+  return out;
+}
+/** Is this take the one on the timeline right now? */
+function takeOn(t) {
+  const a = takeAt(t); if (a < 0) return false;
+  const like = (k) => { const p = proj.frames[a + k]?.poses?.[t.m]; if (!p) return false; for (let j = 0; j < t.rows; j += 1) { const o = ((t.skip + k) * t.rows + j) * 7; if (p[j]) for (let n = 0; n < 7; n++) if (Math.abs(p[j][n] - t.data[o + n]) > 2e-4) return false; } return true; };
+  return like(0) && (like(t.len >> 1) || like(t.len - 1));
+}
+/** The take of this character on the timeline that covers frames from..end. */
+const takeOver = (id, from, end) => proj.takes.find((t) => { const a = takeAt(t); return t.m === id && a >= 0 && a < end && a + t.len > from && takeOn(t); });
+const takeFrames = (t) => { const a = takeAt(t); return { added: proj.frames.filter((f) => t.added.includes(f.id)), used: proj.frames.slice(a, a + t.len) }; };
+function addTake(m, from, poses, added) {
+  proj.takeCount = (proj.takeCount || 0) + 1;
+  const l = proj.layers.filter((x) => saidOn(x, m, from, from + poses.length)).pop(), md = l && (mediaById(l.media.raw) || mediaById(l.media.id)); // the voice you really spoke with
+  proj.takes.push({ id: uid(), n: proj.takeCount, m: m.id, at: proj.frames[from].id, skip: 0, len: poses.length, total: poses.length, ...packPoses(poses), added: added.map((f) => f.id),
+    voice: md ? { id: md.id, name: md.name, layer: l.name, blob: md.blob, vol: l.media.vol ?? 1, rel: (l.media.start || 0) - from } : null, md });
+  if (proj.takes.length > MAX_TAKES) { const old = proj.takes.find((t) => !takeOn(t)); if (old) proj.takes = proj.takes.filter((t) => t !== old); }
+  takesChanged();
+}
+/** Puts a take on the timeline in place of the one that's there. t null: only takes prev away. Gives back put and undo. */
+function swapTake(m, prev, t) {
+  const from = t ? Math.max(0, takeAt(t)) : takeAt(prev), poses = t ? Array.from({ length: t.len }, (_, k) => takePose(t, t.skip + k)) : [], end = from + poses.length;
+  const again = prev ? takeFrames(prev) : null, before = proj.frames, last = before[before.length - 1], wasAdded = t?.added, wasAnimated = m.animate, wasAt = t?.at;
+  let kept = again ? before.filter((f, i) => i < Math.max(1, end) || !again.added.includes(f) || f.sheets.length || Object.keys(f.poses).some((k) => k !== m.id)) : [...before];
+  const added = []; while (end > kept.length + added.length) added.push(newFrame({ ...last.cam, p: [...last.cam.p], q: [...last.cam.q] }, last.camId));
+  let l = null;
+  if (t?.voice) { if (!mediaById(t.md.id)) proj.media.push(t.md); l = newLayer(t.voice.layer); l.media = { id: t.md.id, kind: 'audio', start: from - t.skip + t.voice.rel, vol: t.voice.vol, voice: m.id, mic: true }; }
+  const v = putVoice(m, l, from, Math.max(end, prev ? takeAt(prev) + prev.len : 0)), old = new Map(before.map((f) => [f, f.poses[m.id]]));
+  const done = (i) => { goTo(Math.min(i, proj.frames.length - 1), false); rebuildStrip(); markAllThumbs(); takesChanged(); };
+  return {
+    put: () => { v.put(); proj.frames = [...kept, ...added]; again?.used.forEach((f) => { delete f.poses[m.id]; }); poses.forEach((p, k) => { proj.frames[from + k].poses[m.id] = p; }); if (t) { m.animate = false; t.at = proj.frames[from].id; t.added = [...new Set([...(again?.added || []), ...added].map((f) => f.id))]; } done(from); },
+    undo: () => { v.undo(); added.forEach((f) => { delete f.poses[m.id]; }); proj.frames = [...before]; for (const [f, p] of old) { if (p) f.poses[m.id] = p; else delete f.poses[m.id]; } m.animate = wasAnimated; if (t) { t.at = wasAt; t.added = wasAdded; } done(from); },
+  };
+}
+async function useTake(t) {
+  const m = models.find((x) => x.id === t.m); if (!m || takeOn(t)) return;
+  if (t.voice && !t.md) { try { t.md = mediaById(t.voice.id) || await makeMedia(t.voice.blob, 'audio', t.voice.name, t.voice.id); } catch { toast("This take's voice couldn't be read"); return; } }
+  if (!proj.takes.includes(t) || !models.includes(m)) return;
+  if (playing) stopPlay();
+  const from = Math.max(0, takeAt(t)), s = swapTake(m, takeOver(t.m, from, from + t.len), t);
+  s.put(); pushUndo(`take ${t.n}`, s.undo, s.put); voiceFor(m);
+}
+async function deleteTake(t) {
+  if (playing) stopPlay();
+  const m = models.find((x) => x.id === t.m), before = [...proj.takes], after = before.filter((x) => x !== t);
+  let s = null;
+  if (m && takeOn(t)) { // the one before it takes its place, if there is one
+    const next = after.filter((x) => x.m === t.m && x.at === t.at).pop() || null;
+    if (next?.voice && !next.md) { try { next.md = mediaById(next.voice.id) || await makeMedia(next.voice.blob, 'audio', next.voice.name, next.voice.id); } catch { next.voice = null; } }
+    s = swapTake(m, t, next);
+  }
+  const put = () => { s?.put(); proj.takes = after; takesChanged(); }, undo = () => { proj.takes = before; s?.undo(); takesChanged(); };
+  put(); pushUndo(`deleting take ${t.n}`, undo, put);
+  toast(`Take ${t.n} deleted. Undo brings it back.`);
+}
+/** Cuts everything before this frame, or everything after it. */
+function cutHere(front) {
+  if (playing) stopPlay();
+  const i = proj.current, before = proj.frames, keep = front ? before.slice(i) : before.slice(0, i + 1), gone = before.length - keep.length;
+  if (!gone) { toast(front ? 'This is already the first frame' : 'This is already the last frame'); return 0; }
+  const first = keep[0], held = {};
+  if (front) for (const m of models) { const p = !first.poses[m.id] && m.rig && poseAt(m, i); if (p) held[m.id] = p; } // poses held from the frames that go
+  const starts = front ? proj.layers.filter((l) => l.media && l.media.kind !== 'image').map((l) => [l, l.media.start]) : [];
+  const notes = proj.takes.map((t) => { // the take you see gets shorter; the others stay whole
+    const a = takeAt(t), was = { at: t.at, skip: t.skip, len: t.len }, now = { ...was };
+    if (a >= 0 && takeOn(t)) { if (front && a < i && a + t.len > i) Object.assign(now, { at: first.id, skip: t.skip + i - a, len: t.len - (i - a) }); if (!front && a <= i) now.len = Math.min(t.len, i - a + 1); }
+    if (front && a >= 0 && a < i) now.at = first.id;
+    return [t, was, now];
+  });
+  const done = (k) => { goTo(k, false); rebuildStrip(); markAllThumbs(); layersChanged(); takesChanged(); };
+  const put = () => { Object.assign(first.poses, held); proj.frames = [...keep]; for (const [l, s] of starts) l.media.start = (s || 0) - i; for (const [t, , now] of notes) Object.assign(t, now); done(front ? 0 : keep.length - 1); };
+  const undo = () => { for (const id in held) delete first.poses[id]; proj.frames = [...before]; for (const [l, s] of starts) l.media.start = s; for (const [t, was] of notes) Object.assign(t, was); done(i); };
+  put(); pushUndo('cut', undo, put);
+  toast(`Cut ${(gone / proj.fps).toFixed(1)} seconds. Undo brings it back.`);
+  return front ? gone : 0;
+}
+/* ---------- the voice changer: a character can have another voice. What you really said is always kept. */
+const changer = createChanger({ recall, store }), changed = new Map(), voiceBad = new Set();
+let changing = null, changerRest = 0; // { what, part, name }: what it's busy with
+const voiceNamed = (id) => changer.voices.find((v) => v.id === id);
+changer.load().then(() => { if (activeTab === 'Scene') renderScenePane(); vr.repaint(); });
+function changerSays(c) { changing = c; const t = changerText(); for (const e of document.querySelectorAll('.vc-say')) e.textContent = t; vr.repaint(); }
+const changerText = () => (!changing ? '' : changing.what === 'load' ? `Getting the voices ready, first time only… ${Math.round(changing.part * 100)}%` : `Changing your voice to ${changing.name}… ${Math.round(changing.part * 100)}%`);
+const needsVoice = (m) => voicesOf(m).find((l) => (l.media.mic || l.media.raw) && (l.media.as || null) !== (m.mouth?.as || null) && !voiceBad.has((l.media.raw || l.media.id) + (m.mouth?.as || '')));
+/** Goes over everything a character says until all of it is in the voice that was picked. */
+async function syncVoices() {
+  if (changing) return;
+  await changer.load();
+  for (;;) {
+    const m = voiceMine.find((x) => models.includes(x) && needsVoice(x)), l = m && needsVoice(m); if (!l || changing) break;
+    const as = m.mouth?.as || null, rawId = l.media.raw || l.media.id, raw = mediaById(rawId), key = rawId + (as || ''), voice = as && voiceNamed(as);
+    if (!raw || (as && !voice)) { voiceBad.add(key); if (!raw) toast('Only the person who recorded this line can change its voice'); continue; }
+    let md = as ? changed.get(key) : raw;
+    if (!md) {
+      changerSays({ what: 'work', part: 0, name: voice.name });
+      try {
+        const got = await changer.change(raw.buffer, voice, (what, part) => changerSays({ what, part, name: voice.name }), () => !proj.media.includes(raw) || (m.mouth?.as || null) !== as);
+        if (got) { md = await makeMedia(wav(got.x, got.rate), 'audio', raw.name); changed.set(key, md); if (changed.size > 40) changed.delete(changed.keys().next().value); }
+      } catch (e) { console.warn('voice', e); voiceBad.add(key); toast("That voice couldn't be made. Your own voice is still there."); }
+      changerSays(null);
+      if (!md || !proj.layers.includes(l) || (m.mouth?.as || null) !== as) continue;
+    }
+    if (!proj.media.includes(md)) proj.media.push(md);
+    const { raw: r0, as: a0, ...rest } = l.media; l.media = as ? { ...rest, id: md.id, raw: rawId, as } : { ...rest, id: rawId };
+    layersChanged(); setModelTimes(proj.current); saveSoon(); if (activeTab === 'Scene') renderScenePane(); vr.repaint();
+    if (playing) { stopSounds(); startSounds(proj.current); }
+    if (as) toast(`${m.name.replace(/\.[a-z0-9]+$/i, '')} now talks as ${voice.name}`);
+  }
+  clearTimeout(changerRest); changerRest = setTimeout(() => { if (!changing) changer.rest(); }, 120000);
+}
+let voiceMine = []; // characters whose voice was picked or recorded on this device; friends' headsets do their own
+function voiceFor(m) { if (!voiceMine.includes(m)) voiceMine.push(m); voiceMine = voiceMine.filter((x) => models.includes(x)); syncVoices(); }
+function setVoice(m, id) {
+  const { as, ...rest } = m.mouth || {}; m.mouth = id ? { ...rest, as: id } : rest; voiceBad.clear(); saveSoon();
+  if (id && !voicesOf(m).some((l) => l.media.mic || l.media.raw)) hearVoice(id);
+  if (activeTab === 'Scene') renderScenePane(); vr.repaint(); voiceFor(m);
+}
+let sample = null;
+/** Plays a voice's own sample. */
+function hearVoice(id) { const v = voiceNamed(id); sample?.pause(); sample = null; if (!v?.clip) return; if (playing) stopPlay(); sample = new Audio(`voice/${v.clip}`); sample.play().catch(() => {}); }
 const sayTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 async function startLine(m) {
   if (line) return;
@@ -3040,7 +3179,7 @@ function stopLine() {
   const done = () => { goTo(Math.min(from, proj.frames.length - 1), !vr.active); rebuildStrip(); markAllThumbs(); saveSoon(); if (activeTab === 'Scene') renderScenePane(); };
   const put = () => { proj.frames = [...before, ...added]; v.put(); done(); };
   put(); pushUndo('voice', () => { proj.frames = [...before]; v.undo(); done(); }, put);
-  toast(`Recorded ${take.buffer.duration.toFixed(1)} seconds. Press Play to hear it.`);
+  toast(`Recorded ${take.buffer.duration.toFixed(1)} seconds. Press Play to hear it.`); voiceFor(m);
 }
 function voiceSection(m) {
   const sect = h('div', { class: 'sect' }, h('h3', {}, 'Voice')), face = faceOf(m), voices = voicesOf(m);
@@ -3050,6 +3189,13 @@ function voiceSection(m) {
   if (mine) line.label = label;
   sect.append(h('p', { class: 'note', style: 'margin:0 0 10px' }, face ? 'This character has a mouth, so it moves with your words.' : 'This character has no moving mouth, so your lines play as a voiceover.'),
     h('div', { class: 'row', style: 'margin-bottom:10px' }, rec));
+  if (changer.voices.length) {
+    const as = m.mouth?.as || null, one = (id, name) => h('button', { type: 'button', class: 'btn', 'aria-pressed': String(as === id), style: as === id ? 'background:var(--bg-4)' : '', onclick: () => setVoice(m, id) }, name);
+    sect.append(h('p', { class: 'note', style: 'margin:0 0 8px' }, 'Voice changer: pick who this character sounds like. Your lines change to that voice, and new ones do too.'),
+      h('div', { class: 'row', style: 'margin-bottom:8px;flex-wrap:wrap' }, one(null, 'My own voice'), ...changer.voices.map((v) => one(v.id, v.name))),
+      as ? h('div', { class: 'row', style: 'margin-bottom:8px' }, h('button', { type: 'button', class: 'btn', onclick: () => hearVoice(as) }, `Hear a sample of ${voiceNamed(as)?.name || 'it'}`)) : null,
+      h('p', { class: 'note vc-say', style: 'margin:0 0 10px' }, changerText()));
+  }
   if (voices.length) {
     const list = h('ul', { class: 'list', style: 'margin-bottom:10px' });
     for (const l of voices) {
@@ -3437,16 +3583,24 @@ function exportDialog() {
 let sideRT = null, sideExport = false;
 /** One picture of frame i from the view v, W×H. Gives raw pixels, bottom row first. */
 function sideShot(W, H, v, i) {
+  if (!sideRT || sideRT.width !== W || sideRT.height !== H) { sideRT?.dispose(); sideRT = sideTarget(W, H); }
+  const px = new Uint8Array(W * H * 4);
+  sideRender(sideRT, v, i, () => renderer.readRenderTargetPixels(sideRT, 0, 0, W, H, px));
+  return px;
+}
+function sideTarget(W, H) {
+  const target = renderer.getRenderTarget(), rt = new THREE.WebGLRenderTarget(W, H, { samples: 4, colorSpace: THREE.LinearSRGBColorSpace });
+  rt.isXRRenderTarget = true;            // same final colors as the screen
+  renderer.setRenderTarget(rt);
+  rt.texture.colorSpace = THREE.SRGBColorSpace;
+  renderer.setRenderTarget(target);
+  return rt;
+}
+/** Paints frame i from the view v. done: read it back; without it the shadows are the ones already there, which is quicker. */
+function sideRender(rt, v, i, done) {
+  const W = rt.width, H = rt.height, due = renderer.shadowMap.needsUpdate;
   const xr = renderer.xr.enabled, target = renderer.getRenderTarget();
   const was = { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov, aspect: camera.aspect, bg: scene.background, grid: grid.visible, gz: gizmo.visible, things: vr.things.map((o) => o.visible), auto: renderer.shadowMap.autoUpdate };
-  if (!sideRT || sideRT.width !== W || sideRT.height !== H) {
-    sideRT?.dispose();
-    sideRT = new THREE.WebGLRenderTarget(W, H, { samples: 4, colorSpace: THREE.LinearSRGBColorSpace });
-    sideRT.isXRRenderTarget = true;            // same final colors as the screen
-    renderer.setRenderTarget(sideRT);
-    sideRT.texture.colorSpace = THREE.SRGBColorSpace;
-  }
-  const px = new Uint8Array(W * H * 4);
   try {
     renderer.xr.enabled = false;
     camera.position.fromArray(v.p); camera.quaternion.fromArray(v.q); camera.fov = v.fov; camera.aspect = W / H;
@@ -3456,19 +3610,57 @@ function sideShot(W, H, v, i) {
     for (const o of vr.things) o.visible = false;
     setModelTimes(i); syncSheets(i, true);
     if (proj.env.skyMode === 'gradient') scene.background = gradTex;
-    renderer.shadowMap.autoUpdate = true;
-    renderer.setRenderTarget(sideRT);
+    renderer.shadowMap.autoUpdate = !!done;
+    renderer.setRenderTarget(rt);
+    renderer.info.render.frame++; // bodies are worked out again for this picture (three.js would reuse the last one after a shadow pass)
     renderer.render(scene, camera);
-    renderer.readRenderTargetPixels(sideRT, 0, 0, W, H, px);
+    renderer.info.render.frame++;
+    done?.();
   } finally {
-    renderer.setRenderTarget(target); renderer.xr.enabled = xr; renderer.shadowMap.autoUpdate = was.auto; renderer.shadowMap.needsUpdate = true;
+    renderer.setRenderTarget(target); renderer.xr.enabled = xr; renderer.shadowMap.autoUpdate = was.auto; renderer.shadowMap.needsUpdate = done ? true : due;
     camera.position.copy(was.p); camera.quaternion.copy(was.q); camera.fov = was.fov; camera.aspect = was.aspect; camera.updateProjectionMatrix();
     if (zoom.s > 1) applyZoom();
     scene.background = was.bg; grid.visible = was.grid; gizmo.visible = was.gz;
     vr.things.forEach((o, k) => { o.visible = was.things[k]; });
     setModelTimes(proj.current); syncSheets(); camsVisible(!playing);
   }
-  return px;
+}
+/* ---------- the Playback page in VR: the shot plays on the menu, exactly as it would be exported */
+let playRT = null, faceWas = { key: '' };
+/** Who was recorded, and a view that shows all of what they do from the front. null: nobody was. */
+function faceView() {
+  const n = proj.frames.length, cam = curFrame().cam, on = (m) => m && proj.frames.some((f) => f.poses[m.id]);
+  const m = models.find((x) => x.live && x.rider === undefined && on(x)) || (on(selectedModel) && selectedModel) || models.find((x) => x.rig && x.visible && proj.takes.some((t) => t.m === x.id) && on(x));
+  if (!m?.rig) return null;
+  const at = proj.frames.map((f) => f.poses[m.id]?.[m.rig.length]).filter(Boolean); if (!at.length) return null;
+  const key = [m.id, n, at.length, at[0].join(), at[at.length - 1].join(), cam.fov, cam.p.join(), cam.q.join(), proj.W / proj.H].join('|');
+  if (faceWas.key === key) return faceWas;
+  const v = new THREE.Vector3(), lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = lo.clone().negate(); let y0 = Infinity, y1 = -Infinity;
+  m.root.updateMatrixWorld(true); for (const r of m.rig) { v.setFromMatrixPosition(r.bone.matrixWorld); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y); }
+  const H = Math.max(m.faceH || 0, (y1 - y0) * 1.08, 0.05); m.faceH = H;
+  for (const a of at) { v.set(a[4], a[5], a[6]); lo.min(v); hi.max(v); }
+  const look = new THREE.PerspectiveCamera(cam.fov, proj.W / proj.H, 0.01, 1e5); look.position.fromArray(cam.p); look.quaternion.fromArray(cam.q); look.updateMatrixWorld(true);
+  let seen = 0, tried = 0; // is the camera pointed at them?
+  for (let i = 0; i < at.length; i += Math.max(1, Math.floor(at.length / 12))) {
+    const a = at[i], top = v.set(a[4], a[5] + H * 0.88, a[6]).project(look).clone(), mid = v.set(a[4], a[5] + H * 0.5, a[6]).project(look); tried++;
+    if ([top, mid].every((p) => Math.abs(p.x) < 0.97 && Math.abs(p.y) < 0.97 && p.z < 1) && Math.abs(top.y - mid.y) > 0.06) seen++;
+  }
+  const a0 = at[0], fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(new THREE.Quaternion(a0[0], a0[1], a0[2], a0[3])).setY(0).normalize();
+  const c = lo.clone().add(hi).multiplyScalar(0.5), r = Math.hypot(hi.x - lo.x, hi.z - lo.z) / 2, t = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
+  const eye = c.clone().addScaledVector(fwd, Math.max(H * 0.68 / t, (r + H * 0.5) / (t * proj.W / proj.H)) + r); eye.y += H * 0.62;
+  look.position.copy(eye); look.lookAt(c.x, c.y + H * 0.52, c.z);
+  return (faceWas = { key, m, seen: seen / tried > 0.5, cam: { ...cam, p: eye.toArray(), q: look.quaternion.toArray() } });
+}
+function playerPicture(face = false) {
+  const k = Math.min(1, 800 / Math.max(proj.W, proj.H)), W = Math.round(proj.W * k), H = Math.round(proj.H * k), i = proj.current;
+  if (!playRT || playRT.width !== W || playRT.height !== H) { playRT?.dispose(); playRT = sideTarget(W, H); }
+  // a character someone is inside right now shows what was recorded here, not what they're doing
+  const inside = models.filter((m) => m.live && m.rig).map((m) => ({ m, live: m.live, pose: fullPose(m), placed: m.placed, posed: m.posed, p: m.root.position.clone(), q: m.root.quaternion.clone() }));
+  for (const { m } of inside) m.live = false;
+  try { sideRender(playRT, (face && faceView()?.cam) || proj.frames[i].cam, i); } finally {
+    for (const o of inside) { o.m.live = o.live; o.m.placed = o.placed; o.m.posed = o.posed; writePose(o.m.rig, o.pose); o.m.root.position.copy(o.p); o.m.root.quaternion.copy(o.q); o.m.root.updateMatrixWorld(true); }
+  }
+  return playRT.texture;
 }
 function sideImage(ctx, W, H, v, i) {
   const px = sideShot(W, H, v, i), img = ctx.createImageData(W, H);
@@ -3651,7 +3843,7 @@ async function saveNow() {
       v: 1,
       meta: { name: proj.name, W: proj.W, H: proj.H, fps: proj.fps, importCount: proj.importCount || 0, layers: proj.layers, activeLayer: proj.activeLayer, current: proj.current, env: proj.env, draw: proj.draw },
       frames,
-      media: proj.media.filter((m) => proj.layers.some((l) => l.media?.id === m.id)).map((m) => ({ id: m.id, kind: m.kind, name: m.name, blob: m.blob })),
+      media: proj.media.filter((m) => proj.layers.some((l) => l.media?.id === m.id || l.media?.raw === m.id)).map((m) => ({ id: m.id, kind: m.kind, name: m.name, blob: m.blob })),
       mediaSheets: [...mediaSheets].filter(([lid]) => layerIndex(lid) >= 0).map(([lid, sh]) => ({ lid, mediaId: sh.mediaId, id: sh.id, anchor: sh.anchor, xf: sh.xf || null, homeXf: sh.homeXf || null })),
       cams: sceneCams.map((c) => ({ id: c.id, name: c.name, ...camView(c) })),
       lights: lights.map((L) => ({ id: L.id, type: L.type, name: L.name, on: L.on, color: L.color, intensity: L.intensity, distance: L.distance, angle: L.angle, penumbra: L.penumbra, width: L.width, height: L.height, shadow: L.shadow, transform: getTransform(L.root) })),
@@ -3666,8 +3858,9 @@ async function saveNow() {
     await idb('readwrite', (s) => s.put(data, projKey(proj.id)));
     // poses live next to the project, so opening it in the regular app can't lose them
     await kvPut(`paint:${proj.id}`, Object.fromEntries(models.filter((m) => Object.keys(m.paint).length).map((m) => [m.id, m.paint])));
-    await kvPut(`mouth:${proj.id}`, Object.fromEntries(models.filter((m) => m.mouth?.gain !== undefined || m.mouth?.lock).map((m) => [m.id, m.mouth])));
+    await kvPut(`mouth:${proj.id}`, Object.fromEntries(models.filter((m) => m.mouth?.gain !== undefined || m.mouth?.lock || m.mouth?.as).map((m) => [m.id, m.mouth])));
     await kvPut(`poses:${proj.id}`, Object.fromEntries(proj.frames.filter((f) => Object.keys(f.poses).length).map((f) => [f.id, f.poses])));
+    if (takesDirty || takesFor !== proj.id) { takesDirty = false; await kvPut(`takes:${proj.id}`, { count: proj.takeCount || 0, all: proj.takes.map(({ md, ...t }) => t) }); takesFor = proj.id; }
     let thumb = null;
     try { const t = proj.frames[0]?.thumb; if (t && t.width) thumb = t.toDataURL('image/jpeg', 0.7); } catch { /* no thumbnail */ }
     if (!entry) { entry = { id: proj.id }; list.unshift(entry); }
@@ -3723,6 +3916,8 @@ async function loadSaved(id) {
   const poses = (await kvGet(`poses:${id}`).catch(() => null)) || {};
   for (const f of proj.frames) f.poses = poses[f.id] || {};
   const paint = (await kvGet(`paint:${id}`).catch(() => null)) || {};
+  const takes = await kvGet(`takes:${id}`).catch(() => null);
+  proj.takes = takes?.all || []; proj.takeCount = takes?.count || 0; takesFor = id; takesDirty = false;
   const mouths = (await kvGet(`mouth:${id}`).catch(() => null)) || {};
   for (const md of data.models || []) {
     md.paint = paint[md.id]; md.mouth = mouths[md.id];
@@ -3731,6 +3926,7 @@ async function loadSaved(id) {
       else await addModelFromFiles({ name: md.name, files: md.files }, md);
     } catch (e) { toast(`Couldn’t reload ${md.name}`); }
   }
+  setTimeout(() => { for (const x of models) if (x.mouth?.as) voiceFor(x); }, 4000); // a voice that wasn't finished last time
   proj.current = Math.min(m.current || 0, proj.frames.length - 1);
   return proj.frames.length > 0;
 }
@@ -3745,6 +3941,7 @@ function freshProject(opts = {}) {
   clearSheetMeshes();
   proj.draw = { mode: 'auto', dist: 6, front: true, lit: true };
   mediaSheets.clear(); for (const m of proj.media) URL.revokeObjectURL(m.url); proj.media = []; proj.importCount = 0;
+  proj.takes = []; proj.takeCount = 0;
   proj.name = opts.name || 'My animation';
   proj.W = opts.W || 960; proj.H = opts.H || 540;
   const l = newLayer('Ink');
@@ -3837,7 +4034,7 @@ function clearScene() {
   for (const c of [...sceneCams]) removeSceneCam(c);
   for (const L of [...lights]) removeLight(L);
   clearSheetMeshes();
-  proj.frames = [];
+  proj.frames = []; proj.takes = []; proj.takeCount = 0;
   undoStack.length = 0; redoStack.length = 0; updateUndoButtons();
 }
 async function openProject(id, { save = true } = {}) {
@@ -3882,6 +4079,7 @@ async function deleteProject(id) {
     await kvDel(`poses:${id}`);
     await kvDel(`paint:${id}`);
     await kvDel(`mouth:${id}`);
+    await kvDel(`takes:${id}`);
     list = (await projList()).filter((p) => p.id !== id);
     await kvPut(listKey(), list);
   } finally { switching = false; }
@@ -4585,6 +4783,7 @@ function renderFriends() {
   for (const el of document.querySelectorAll('.friends-ui')) { if (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && n.state === 'off' && dialed === null && el.childElementCount) continue; el.replaceChildren(...make()); }
   vr.repaint?.();
 }
+let vrFilm = null;
 const vr = createVR({
   renderer, scene, proj, brush, PALETTE, previewCanvas, makeCamBody, store, recall, setTool, setColor,
   lockDist: 6,
@@ -4634,7 +4833,7 @@ const vr = createVR({
   shotView: () => ({ p: camera.position, q: camera.quaternion, fov: camera.fov }),
   shotMatrix: (d) => xfMatrix(sheetXf({ anchor: { ...captureCam(), aspect: proj.W / proj.H, dist: d } })),
   /** Films the shot from here, from this frame on: with the camera you're inside, or by bringing the shot's camera to your eyes. */
-  filmFrom: (p, q) => {
+  filmFrom: vrFilm = (p, q) => {
     const run = shotRun(true), was = run.map((f) => [f.cam, f.camId]), c = hopped || shotCam(), at = camView(c), i = proj.current + 1;
     toast(run.length > 1 ? `Frames ${i} to ${i + run.length - 1} are now filmed from here` : `Frame ${i} is now filmed from here`);
     if (!hopped) { c.obj.position.copy(p); c.obj.quaternion.copy(q); }
@@ -4729,6 +4928,7 @@ const vr = createVR({
   lineOn: () => !!line, lineStop: stopLine,
   beRecord: (m, was, from, poses, again, take) => {
     const before = proj.frames, end = from + poses.length;
+    if (again) { const t = takeOver(m.id, from, from + 1); if (t) again = takeFrames(t); }
     if (again) proj.frames = before.filter((f, i) => i < end || !again.added.includes(f) || f.sheets.length || Object.keys(f.poses).some((k) => k !== m.id)); // the last take was longer
     const kept = proj.frames, old = before.map((f) => f.poses[m.id] || null), cam = proj.frames[proj.frames.length - 1], wasAnimated = was.animate;
     const added = [];
@@ -4739,8 +4939,20 @@ const vr = createVR({
     const done = () => { goTo(Math.min(from, proj.frames.length - 1), false); rebuildStrip(); markAllThumbs(); saveSoon(); };
     put(); was.animate = false;
     pushUndo('recording', undo, put);
+    addTake(m, from, poses, [...added, ...(again?.added || [])]); if (take) voiceFor(m);
     return { added: [...added, ...(again?.added || [])], used: proj.frames.slice(from, end) };
   },
+  // the voice changer
+  voices: () => changer.voices, voiceAs: (m) => m?.mouth?.as || null, setVoice, changerText,
+  talker: () => models.find((m) => m.live && m.rider === undefined) || (selectedModel?.kind !== 'sample' && selectedModel) || models.find((m) => voicesOf(m).some((l) => l.media.mic || l.media.raw)) || null,
+  // the Playback page
+  /** seen: the filming camera has them in the picture. null: nobody was recorded. */
+  faceSeen: () => faceView()?.seen ?? null,
+  filmFace: () => { const f = faceView(); if (!f) return; if (playing) stopPlay(); const i = proj.frames.findIndex((x) => x.poses[f.m.id]); goTo(Math.max(0, i), false); vrFilm(new THREE.Vector3(...f.cam.p), new THREE.Quaternion(...f.cam.q)); },
+  playerPicture, cutHere, useTake, deleteTake,
+  takes: () => proj.takes.filter((t) => models.some((m) => m.id === t.m)).map((t) => ({ t, n: t.n, on: takeOn(t), who: models.find((m) => m.id === t.m).name.replace(/\.[a-z0-9]+$/i, ''), secs: t.len / proj.fps, frame: takeAt(t) + 1, voice: !!t.voice })),
+  loop: () => $('loop').checked, toggleLoop: () => $('loop').click(),
+  seek: (i) => { if (playing) stopPlay(); if (i !== proj.current) goTo(i, false); },
   fps: () => proj.fps, frameCount: () => proj.frames.length,
   showFrame: (i) => { if (i < proj.frames.length && i !== proj.current) goTo(i, false); },
   play: () => { if (!playing) startPlay(); }, stop: () => { if (playing) stopPlay(); },

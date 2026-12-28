@@ -220,7 +220,7 @@ export function createVR(app) {
     }
     rig.updateMatrixWorld(true); eyes(); walkV.set(0, 0, 0); turnV = riseV = 0; plan = null; shadowsDue = 3;
     if (!menuOpen) toggleMenu();
-    if (watch) app.play(); else vr.toast(`Out of ${m.name}`);
+    if (watch) { openPage('Play'); app.play(); } else vr.toast(`Out of ${m.name}`);
   }
   const showHead = (on) => be?.me.head.scale.copy(on ? be.headScale || be.me.head.scale : (be.headScale ||= be.me.head.scale.clone(), new THREE.Vector3(1e-4, 1e-4, 1e-4)));
   /* recording: the character's pose is kept for every frame that goes by, at the project's own speed */
@@ -257,7 +257,7 @@ export function createVR(app) {
     const from = app.frameIndex(m.all[0]); if (be !== who || from < 0 || from + m.n > proj.frames.length) { vr.toast("Your take couldn't be placed. Try again."); return; }
     const last = be.wrote; be.wrote = { from, yaw: r.yaw ?? be.me.at.yaw }; be.first = poses[0][be.m.rig.length];
     be.wrote.take = app.beRecord(be.m, be.was, from, poses, last?.from === from ? { ...last.take, added: [] } : null, take);
-    vr.toast(`Recorded ${take ? 'your moves and voice' : 'your moves'}, together`); openPage('quick'); if (!menuOpen) toggleMenu();
+    vr.toast(`Recorded ${take ? 'your moves and voice' : 'your moves'}, together`); openPage('Play'); if (!menuOpen) toggleMenu();
   };
   vr.recording = () => !!be?.rec; vr.inModel = () => !!be; vr.leaveModel = () => leaveModel(); vr.pressing = () => !!pressing; vr.trying = () => btnWas && [...ctrls].some((c) => c.userData.src?.gamepad?.buttons?.slice(0, 2).some((b) => b.pressed));
   vr.shadows = () => { shadowsDue = 3; };
@@ -280,10 +280,10 @@ export function createVR(app) {
       const last = be.wrote; // recording again replaces the last take
       be.wrote = { from: r.from, yaw: r.yaw }; be.first = r.poses[0][be.m.rig.length];
       be.wrote.take = app.beRecord(be.m, be.was, r.from, r.poses, last?.from === r.from ? last.take : null, take);
-      vr.toast(r.voice && !take ? "Recorded your moves, but I didn't hear a voice" : `Recorded ${take ? 'your moves and voice' : `${r.poses.length} frames`}. Press Watch it to see it.`);
+      vr.toast(r.voice && !take ? "Recorded your moves, but I didn't hear a voice" : `Recorded ${take ? 'your moves and voice' : `${r.poses.length} frames`}. Here it is.`);
     } else vr.toast('Nothing recorded');
     if (r.all && r.lead) { const n = r.poses.length > 1 ? r.poses.length : 0; app.recSay({ t: 'recstop', id: r.all, n, all: Array.from({ length: n }, (_, i) => app.frameId(r.from + i)) }); }
-    if (show) { openPage('quick'); if (!menuOpen) toggleMenu(); } // Watch it is right there
+    if (show) { openPage('Play'); if (!menuOpen) toggleMenu(); if (r.poses.length > 1 && !r.all) app.play(); } // you see it straight away
   }
   function recordTick(dt) {
     const r = be.rec; if (!r || r.wait) return;
@@ -433,19 +433,73 @@ export function createVR(app) {
     hits.push({ id: id + 'hue', x: hx - 6, y: y0, w: hw + 12, h: hh, drag: true, up, fn: (x, y) => { const k = hues.get(id); change({ h: clamp((y - by) / bh, 0, 0.999) * 360, ...(k.s < 0.05 || k.v < 0.15 ? { s: 0.8, v: 0.95 } : {}) }); } });
   }
   const panel = createPanel({ g, font, rr, gel, colorBox, addHit: (h) => hits.push(h), hover: () => hover });
-  const PAGES = [['quick', 'Draw'], ['Brush', 'Brush'], ['Layers', 'Layers'], ['Scene', '3D scene'], ['Time', 'Timeline'], ['Files', 'Files'], ['Friends', 'Friends']];
-  function openPage(p) { page = p; app.openPage(p); if (p === 'quick') panel.hide(); }
+  const PAGES = [['quick', 'Draw'], ['Brush', 'Brush'], ['Layers', 'Layers'], ['Scene', '3D scene'], ['Time', 'Timeline'], ['Play', 'Playback'], ['Files', 'Files'], ['Friends', 'Friends']];
+  function openPage(p) { page = p; app.openPage(p); if (p === 'quick' || p === 'Play') panel.hide(); if (p === 'Play') { screenAt = -1; takesPage = 0; view = null; } }
   function toggleMenu() { menuOpen = !menuOpen; menu.userData.set = false; menuKey = ''; if (pressing) liftPress(); }
   // picking a color while holding the eraser means "I want to paint again"
   function useInk() { if (app.tool() === 'eraser') app.setTool('brush'); }
   const sizeToBar = (s) => Math.sqrt((s - 1) / 199), barToSize = (v) => Math.round(1 + v * v * 199);
   const activeLayer = () => proj.layers.find((l) => l.id === proj.activeLayer);
 
+  /* ---------- the Playback page: what you filmed, playing right on the menu */
+  const SCREEN = { x: 40, y: 184, w: 944, h: 531 }, PER = 4;
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({ // the picture already has its final colors
+    uniforms: { map: { value: null } }, transparent: true, toneMapped: false,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform sampler2D map; varying vec2 vUv; void main() { vec3 c = texture2D(map, vUv).rgb; gl_FragColor = vec4(mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, vec3(lessThanEqual(c, vec3(0.04045)))), 1.0);\n#include <colorspace_fragment>\n}',
+  }));
+  screen.renderOrder = 905; screen.visible = false; menu.add(screen);
+  let screenAt = -1, screenT = 0, takesPage = 0, takesWere = [], takesT = 0, voiceList = false, view = null; // view: 'shot' or 'face', null: whichever shows them
+  const facing = () => (view ? view === 'face' : app.faceSeen() === false);
+  function takesNow() { const t = performance.now(); if (t - takesT > 300) { takesT = t; takesWere = app.takes().reverse(); } return takesWere.map((x) => [x.n, x.on, x.who, x.secs, x.frame]); }
+  const showing = () => menuOpen && page === 'Play' && !app.dialog();
+  function screenBox() { const a = proj.W / proj.H, w = Math.min(SCREEN.w, SCREEN.h * a), h = w / a; return { x: SCREEN.x + (SCREEN.w - w) / 2, y: SCREEN.y + (SCREEN.h - h) / 2, w, h }; }
+  /** Paints the picture on the screen: once for every frame, and now and then while it's paused. */
+  function paintScreen(time) {
+    if (!showing() || (proj.current === screenAt && time - screenT < (app.playing() ? 1e9 : 600))) return;
+    screenAt = proj.current; screenT = time;
+    screen.material.uniforms.map.value = app.playerPicture(facing());
+  }
+  const clock = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+  const edited = (cut = 0) => { screenAt = -1; takesT = 0; shadowsDue = 3; if (be) { be.kept = true; if (be.wrote) be.wrote.from = Math.max(0, be.wrote.from - cut); } }; // hopping out leaves the timeline alone
+  function drawPlayer() {
+    const n = proj.frames.length, i = proj.current, on = app.playing(), rec = !!be?.rec, b = screenBox();
+    g.fillStyle = '#06131f'; rr(SCREEN.x - 6, SCREEN.y - 6, SCREEN.w + 12, SCREEN.h + 12, 18); g.fill();
+    screen.scale.set(b.w / MW * MENU_W, b.h / MW * MENU_W, 1); screen.position.set(((b.x + b.w / 2) / MW - 0.5) * MENU_W, (MH / 2 - b.y - b.h / 2) / MW * MENU_W, 0.0006);
+    hits.push({ id: 'pv-screen', ...b, fn: app.togglePlay });
+    bar('pv-bar', 742, clock(i / app.fps()), n > 1 ? i / (n - 1) : 0, clock(n / app.fps()), (v) => { app.seek(Math.round(v * (n - 1))); });
+    row(812, 96, [{ id: 'pv-first', label: 'Start', off: rec, fn: () => app.seek(0) }, { id: 'pv-prev', label: '◀', w: 0.7, off: rec, fn: () => app.step(-1) }, { id: 'play', label: on ? 'Pause' : 'Play', kind: 'lime', w: 1.6, off: rec || n < 2, px: 38, fn: app.togglePlay },
+      { id: 'pv-next', label: '▶', w: 0.7, off: rec, fn: () => app.step(1) }, { id: 'pv-loop', label: app.loop() ? 'Loop: on' : 'Loop: off', w: 1.1, on: app.loop(), fn: app.toggleLoop }]);
+    row(924, 80, [{ id: 'pv-cutA', label: 'Cut before here', off: rec || i === 0, fn: () => edited(app.cutHere(true)) }, { id: 'pv-cutB', label: 'Cut after here', off: rec || i === n - 1, fn: () => { app.cutHere(false); edited(); } },
+      { id: 'pv-undo', label: 'Undo', w: 0.6, off: rec || !app.undoState()[0], fn: () => { if (on) app.togglePlay(); app.undo(); edited(); } }]);
+    const known = app.faceSeen() !== null, f = facing();
+    const more = [...(be ? [rec ? { id: 'be-rec', label: '■ Stop recording', kind: 'lime', w: 1.3, fn: () => stopRecord() } : { id: 'be-rec', label: '● Record again', kind: 'lime', w: 1.3, fn: () => { if (on) app.togglePlay(); startRecord(); } }, { id: 'pv-out', label: 'Hop out', w: 0.8, off: rec, fn: () => leaveModel() }] : []),
+      ...(known ? [{ id: 'pv-view', label: f ? 'View: front' : 'View: my camera', w: 1.3, fn: () => { view = f ? 'shot' : 'face'; screenAt = -1; } }] : []), ...(known && f ? [{ id: 'pv-film', label: 'Film it like this', w: 1.4, off: rec, fn: () => { app.filmFace(); view = 'shot'; edited(); } }] : [])];
+    if (more.length) row(1018, 80, more.map((x) => ({ px: 29, ...x })));
+    const all = takesWere, pages = Math.max(1, Math.ceil(all.length / PER)); takesPage = Math.min(takesPage, pages - 1);
+    const who = app.talker(), canVoice = !!who && app.voices().length > 0; if (!canVoice) voiceList = false;
+    if (canVoice) { gel('pv-takes', 40, 1106, 170, 58, 'Takes', () => { voiceList = false; }, { on: !voiceList, px: 30 }); gel('pv-voices', 222, 1106, 170, 58, 'Voices', () => { voiceList = true; }, { on: voiceList, px: 30 }); }
+    else { font(34, 700); g.fillStyle = '#0a4d86'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText('Takes', 44, 1134); }
+    if (voiceList) {
+      const as = app.voiceAs(who), list = [{ id: null, name: 'My own' }, ...app.voices()], w = (944 - 36) / 4;
+      font(27, 600); g.fillStyle = '#0a4d86'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(app.changerText() || `Who ${who.name.replace(/\.[a-z0-9]+$/i, '').slice(0, 16)} sounds like`, 410, 1136, 574);
+      list.slice(0, 16).forEach((v, i) => gel(`vc-${v.id}`, 40 + (i % 4) * (w + 12), 1176 + Math.floor(i / 4) * 84, w, 72, v.name, () => app.setVoice(who, v.id), { on: as === v.id, off: rec, px: 28 }));
+      return;
+    }
+    if (!all.length) { font(29, 500); g.textAlign = 'left'; g.fillStyle = '#0a4d86'; g.fillText('Every recording you make shows up here,', 44, 1190); g.fillText('so you can pick the best one.', 44, 1230); }
+    if (pages > 1) { gel('pv-tl', 750, 1106, 70, 56, '◀', () => { takesPage = Math.max(0, takesPage - 1); }, { off: !takesPage }); font(28); g.fillStyle = '#0a4d86'; g.textAlign = 'center'; g.fillText(`${takesPage + 1} / ${pages}`, 867, 1134); gel('pv-tr', 914, 1106, 70, 56, '▶', () => { takesPage = Math.min(pages - 1, takesPage + 1); }, { off: takesPage === pages - 1 }); }
+    all.slice(takesPage * PER, takesPage * PER + PER).forEach((x, k) => {
+      const y = 1172 + k * 84;
+      gel(`take-${x.n}`, 40, y, 760, 72, `${x.on ? '✓ ' : ''}Take ${x.n}  ·  ${x.who.slice(0, 16)}  ·  ${x.secs.toFixed(1)} s${x.voice ? '  ·  voice' : ''}`, async () => { if (rec) return; if (x.on) { app.seek(Math.max(0, x.frame - 1)); app.play(); return; } await app.useTake(x.t); edited(); if (be?.wrote && be.m.id === x.t.m) be.wrote.from = proj.current; app.play(); }, { on: x.on, off: rec, px: 30 });
+      gel(`taked-${x.n}`, 814, y, 170, 72, 'Delete', async () => { await app.deleteTake(x.t); edited(); }, { off: rec, px: 29 });
+    });
+  }
+
   function drawMenu() {
     const dialog = app.dialog();
-    if (dialog) panel.show('dialog', [dialog]); else if (page !== 'quick') panel.show(page, app.pageEls(page));
+    if (dialog) panel.show('dialog', [dialog]); else if (page !== 'quick' && page !== 'Play') panel.show(page, app.pageEls(page));
     const l = activeLayer(), t = app.tool(), msg = performance.now() < noteUntil ? note : '';
-    const key = JSON.stringify([t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, app.canColor(), app.canTalk(), voiceOn, app.friendsInfo(), app.recAll(), !!be?.lock, app.poseLocked(), !!app.rig(), boneMode, be?.m.name, !!be?.behind, !!be?.rec, !!be?.wrote, app.people().length, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
+    const key = JSON.stringify([page === 'Play' && [voiceList, view, app.faceSeen(), app.changerText(), app.talker()?.id, app.voiceAs(app.talker()), app.voices().length, app.loop(), voiceOn, !!be, app.fps(), takesPage, takesNow()], t, brush.color, app.size(), app.opacity(), proj.current, proj.frames.length, app.playing(), app.undoState(), l?.id, l?.name, l?.visible, proj.layers.length, app.onion(), whitePaper, drawOn, app.picked(), app.gizmo.mode, app.canColor(), app.canTalk(), voiceOn, app.friendsInfo(), app.recAll(), !!be?.lock, app.poseLocked(), !!app.rig(), boneMode, be?.m.name, !!be?.behind, !!be?.rec, !!be?.wrote, app.people().length, hand, smoothTurn, app.camLabel(), Math.abs(rig.scale.x - 1) < 0.02, hover, msg, page, !!dialog, dialog || page !== 'quick' ? panel.stamp() : '']);
     if (key === menuKey) return;
     menuKey = key; hits = [];
     g.clearRect(0, 0, MW, MH);
@@ -456,6 +510,7 @@ export function createVR(app) {
     font(34); g.textAlign = 'right'; g.fillText(`Frame ${proj.current + 1} / ${proj.frames.length}`, 980, 52);
 
     if (!dialog) row(92, 72, PAGES.map(([id, label]) => ({ id: 'pg-' + id, label: id === 'Friends' && app.friendsInfo().asks ? 'Friends !' : label, kind: id === 'Friends' && app.friendsInfo().asks ? 'lime' : '', px: 29, on: page === id, w: label.length > 6 ? 1.25 : 1, fn: () => openPage(id) })));
+    if (!dialog && page === 'Play') { drawPlayer(); font(29, 700); g.fillStyle = '#0a4d86'; g.textAlign = 'center'; if (msg) g.fillText(msg, MW / 2, MH - 38, MW - 80); mtex.needsUpdate = true; return; }
     if (dialog || page !== 'quick') { panel.draw(dialog ? 100 : 178, MH - 74); font(29, 700); g.fillStyle = '#0a4d86'; g.textAlign = 'center'; if (msg) g.fillText(msg, MW / 2, MH - 38, MW - 80); mtex.needsUpdate = true; return; }
     row(178, 78, [['camera', 'Select'], ['brush', 'Brush'], ['pencil', 'Pencil'], ['marker', 'Marker'], ['airbrush', 'Air'], ['eraser', 'Eraser'], ['fill', 'Fill'], ['picker', 'Pick']]
       .map(([id, label]) => ({ id: 't-' + id, label, px: 28, on: t === id, fn: () => { app.setTool(id); if (id === 'camera') vr.toast('Point at anything in the scene and pull the trigger to pick it'); if (id === 'picker') vr.toast('Point at a color in the scene and pull the trigger'); } })));
@@ -1105,6 +1160,7 @@ export function createVR(app) {
       if (scene.background !== skyRound) { skyRound?.dispose(); skyRound = scene.background.clone(); skyRound.mapping = THREE.EquirectangularReflectionMapping; skyRound.needsUpdate = true; scene.background = skyRound; }
     }
     if (menuOpen) drawMenu();
+    screen.visible = showing() && !!screen.material.uniforms.map.value;
     // shadows and sky are slow on headsets, so they're only redone when something changes
     if (proj.current !== lastFrame || frameNo++ < 4) { lastFrame = proj.current; if (frameNo < 5 || app.sceneMoves()) shadowsDue = Math.max(1, shadowsDue); }
     bakeSky(time);
@@ -1117,6 +1173,7 @@ export function createVR(app) {
     renderer.render(scene, cam);
     if (be && !be.behind) showHead(true);
     parts.forEach((c, i) => { c.visible = vis[i]; }); scene.background = bg;
+    paintScreen(time);
   }
 
   /* ---------- in and out */

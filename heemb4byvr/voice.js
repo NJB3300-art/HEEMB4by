@@ -123,7 +123,7 @@ export async function openMic(ac, ready = null) { // ready: a microphone that's 
     };
   } catch (e) { close(); throw e; }
 }
-function wav(x, rate) {
+export function wav(x, rate) {
   const b = new ArrayBuffer(44 + x.length * 2), v = new DataView(b), s = (at, t) => [...t].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
   s(0, 'RIFF'); v.setUint32(4, 36 + x.length * 2, true); s(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
   v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); s(36, 'data'); v.setUint32(40, x.length * 2, true);
