@@ -13,6 +13,7 @@ import { createPeople, packMe, COLORS } from './people.js';
 import { mouthTrack, mouthAt, openMic, wav } from './voice.js';
 import { createChanger } from './voicechange.js';
 import { findFace } from './face.js';
+import { lighten, guard, SMALL_DEVICE } from './lighten.js';
 import { findBones, facing, readPose as readBones, writePose, mixPose, refreshSkin } from './poser.js';
 import { ACCEPT, MODEL_FORMATS, ext, groupFiles, parseModel, normalize, setRenderer } from '../importers.js';
 import { BRUSHES, BRUSH_BY_ID, CATEGORIES, DEFAULTS as BRUSH_DEFAULTS, EDITABLE, beginStroke, strokePoint, endStroke as finishEngine, preview, clearPreviews, registerBrush, unregisterBrush } from '../brushes.js';
@@ -369,9 +370,15 @@ function prepModelObject(obj) {
   });
 }
 
+let loadLevel = 0; // above 0: the last time this project was opened, the app went down
 async function addModelFromFiles(entry, saved) {
   const { object, animations } = await parseModel(entry);
   prepModelObject(object);
+  const bones = findBones(object), parts = partsOf({ inner: object }); // the parts keep their order, whatever gets joined below
+  const used = models.reduce((a, x) => ({ tex: a.tex + (x.cost?.tex || 0), tris: a.tris + (x.cost?.tris || 0) }), { tex: 0, tris: 0 });
+  const heavy = entry.files.reduce((a, f) => a + (f.data?.byteLength || 0), 0) > 8e6;
+  const cost = await lighten(object, { used, level: loadLevel, still: !animations.length && !bones, tell: heavy ? (k) => toast(`Getting ${entry.name} ready… ${Math.round(k * 100)}%`) : undefined })
+    .catch((e) => { console.error(e); return null; }); // couldn't be made lighter: it still comes in as it is
   const root = new THREE.Group();
   root.name = entry.name;
   const inner = new THREE.Group();
@@ -391,7 +398,7 @@ async function addModelFromFiles(entry, saved) {
   const m = {
     id: saved?.id || uid(), name: entry.name, kind: 'file', files: entry.files, root, inner,
     visible: saved?.visible ?? true, animate: saved?.animate ?? animations.length > 0,
-    clip: saved?.clip ?? 0, clips: animations, mixer: null, rig: findBones(object), base: null, posed: false,
+    clip: saved?.clip ?? 0, clips: animations, mixer: null, rig: bones, parts, cost, base: null, posed: false,
   };
   if (m.rig) object.traverse((o) => { if (o.isSkinnedMesh) o.frustumCulled = false; }); // a raised arm shouldn't make the body vanish
   m.paint = saved?.paint || {}; showPaint(m); m.mouth = saved?.mouth || {};
@@ -3811,7 +3818,7 @@ function idb(mode, fn) {
     const tx = db.transaction('kv', mode);
     const req = fn(tx.objectStore('kv'));
     tx.oncomplete = () => res(req?.result);
-    tx.onerror = () => rej(tx.error);
+    tx.onerror = tx.onabort = () => rej(tx.error || new Error('not saved'));
   });
 }
 
@@ -3824,6 +3831,14 @@ function saveSoon() {
 }
 const toBlob = (c) => new Promise((r) => c.toBlob(r, 'image/png'));
 let switching = false; // true while one project is being swapped for another: no saving then
+let written = { sig: '', rev: '' }; // which project and models are fully on this device
+/** A project as it was last left: the full save, with the changes made in VR since. */
+async function readProj(key) {
+  const full = await kvGet(key), quick = full && await kvGet('quick:' + key);
+  if (!quick || !full.rev || quick.base !== full.rev) return full;
+  const files = new Map(full.models.map((m) => [m.id, m.files]));
+  return { ...quick, rev: full.rev, models: quick.models.map((m) => ({ ...m, files: files.get(m.id) || null })) };
+}
 async function saveNow() {
   if (!db || switching || share?.guest) return; // a friend's project is theirs to save
   if (saving) { saveAgain = true; return; }
@@ -3856,7 +3871,18 @@ async function saveNow() {
     const list = await projList();
     let entry = list.find((p) => p.id === proj.id);
     if (!entry && list.length >= MAX_PROJECTS) { $('saveStatus').textContent = 'Not saved: 10 projects max'; return; }
-    await idb('readwrite', (s) => s.put(data, projKey(proj.id)));
+    // Writing a giant model again after every little change eats the headset's memory. In VR the big files are written once,
+    // and after that only the changes, until you leave VR or the models change.
+    const key = projKey(proj.id), bytes = models.reduce((a, m) => a + (m.files || []).reduce((b, f) => b + (f.data?.byteLength || 0), 0), 0);
+    const sig = key + '|' + models.map((m) => m.id).join();
+    if (vr.active && bytes > 8e6 && written.sig === sig) await kvPut('quick:' + key, { ...data, base: written.rev, models: data.models.map(({ files, ...m }) => m) });
+    else {
+      data.rev = uid();
+      // the browser refuses to store more than 127 MB in one go, unless it's handed over as files
+      if (bytes > 100e6) for (const m of data.models) if (m.files) m.files = m.files.map((f) => ({ name: f.name, data: new Blob([f.data]) }));
+      await idb('readwrite', (s) => s.put(data, key));
+      written = { sig, rev: data.rev }; await kvDel('quick:' + key);
+    }
     // poses live next to the project, so opening it in the regular app can't lose them
     await kvPut(`paint:${proj.id}`, Object.fromEntries(models.filter((m) => Object.keys(m.paint).length).map((m) => [m.id, m.paint])));
     await kvPut(`mouth:${proj.id}`, Object.fromEntries(models.filter((m) => m.mouth?.gain !== undefined || m.mouth?.lock || m.mouth?.as).map((m) => [m.id, m.mouth])));
@@ -3878,8 +3904,9 @@ async function saveNow() {
 }
 
 async function loadSaved(id) {
-  const data = await idb('readonly', (s) => s.get(projKey(id))).catch(() => null);
+  const data = await readProj(projKey(id)).catch(() => null);
   if (!data || !data.meta) return false;
+  guard.begin(id); loadLevel = guard.level(id);
   const m = data.meta;
   Object.assign(proj, { name: m.name, W: m.W, H: m.H, fps: m.fps, layers: m.layers, activeLayer: m.activeLayer, env: { ...proj.env, ...m.env }, draw: { mode: 'auto', dist: 6, front: true, lit: true, ...(m.draw || {}) } });
   proj.frames = [];
@@ -3924,9 +3951,14 @@ async function loadSaved(id) {
     md.paint = paint[md.id]; md.mouth = mouths[md.id];
     try {
       if (md.kind === 'sample') addSampleModel(md);
-      else await addModelFromFiles({ name: md.name, files: md.files }, md);
+      else {
+        const files = []; for (const f of md.files) files.push({ name: f.name, data: f.data instanceof Blob ? await f.data.arrayBuffer() : f.data });
+        await addModelFromFiles({ name: md.name, files }, md);
+      }
     } catch (e) { toast(`Couldn’t reload ${md.name}`); }
   }
+  written = data.rev ? { sig: projKey(id) + '|' + models.map((x) => x.id).join(), rev: data.rev } : { sig: '', rev: '' };
+  guard.end();
   setTimeout(() => { for (const x of models) if (x.mouth?.as) voiceFor(x); }, 4000); // a voice that wasn't finished last time
   proj.current = Math.min(m.current || 0, proj.frames.length - 1);
   return proj.frames.length > 0;
@@ -4045,6 +4077,7 @@ async function openProject(id, { save = true } = {}) {
   switching = true;
   clearScene();
   let ok = false;
+  guard.retry(id);
   try { ok = await loadSaved(id); } catch { ok = false; } finally { switching = false; }
   if (ok) proj.id = id;
   else { toast('That project couldn’t be opened'); addSampleModel(); proj.env = { ...ENV_DEFAULTS }; resetStartView(); freshProject(); }
@@ -4076,7 +4109,7 @@ async function deleteProject(id) {
   let list;
   switching = true;
   try {
-    await kvDel(projKey(id));
+    await kvDel(projKey(id)); await kvDel('quick:' + projKey(id));
     await kvDel(`poses:${id}`);
     await kvDel(`paint:${id}`);
     await kvDel(`mouth:${id}`);
@@ -4116,9 +4149,9 @@ async function signUp(name, pw, moveGuest) {
     const mine = await projList();
     const moving = fromGuest.slice(0, MAX_PROJECTS - mine.length);
     for (const p of moving) {
-      const data = await kvGet(projKey(p.id, 'guest'));
+      const data = await readProj(projKey(p.id, 'guest'));
       if (data) await kvPut(projKey(p.id), data);
-      await kvDel(projKey(p.id, 'guest'));
+      await kvDel(projKey(p.id, 'guest')); await kvDel('quick:' + projKey(p.id, 'guest'));
     }
     await kvPut(listKey(), [...moving, ...mine]);
     await kvPut(listKey('guest'), fromGuest.slice(moving.length));
@@ -4279,6 +4312,9 @@ async function importFiles(fileList, builtIn = false) {
   }
   for (const g of groups) {
     toast(`Loading ${g.name}…`);
+    const size = g.files.reduce((a, f) => a + f.data.byteLength, 0);
+    if (SMALL_DEVICE && size > 700e6) { await confirmDlg(`${g.name} is too big for this headset`, `It is ${Math.round(size / 1048576)} MB. The most that fits is about 650 MB. Split it into smaller pieces, or export it again with smaller textures.`, 'OK'); continue; }
+    guard.begin(proj.id); loadLevel = guard.level(proj.id || 'new');
     try {
       const m = await addModelFromFiles(g);
       if (!builtIn) shelfAdd('model', g.name, g.files.map((f) => ({ name: f.name, blob: new Blob([f.data]) })));
@@ -4302,12 +4338,13 @@ async function importFiles(fileList, builtIn = false) {
       if (vr.active && m.rig) toast(`${g.name} is in front of you. Grab the dots to pose it.`);
       else if (vr.active && /^(fbx|glb|gltf|dae)$/.test(ext(g.name))) toast(`${g.name} added. It has no bones, so it moves as one piece.`);
       else toast(`${g.name} added${m.clips.length ? ` with ${m.clips.length} animation${m.clips.length > 1 ? 's' : ''}` : ''}`);
+      if (m.cost?.lighter && !m.rig) toast(`${g.name} added. It was heavy, so it was made lighter to keep things running.`);
       saveSoon();
     } catch (e) {
       console.error(e);
       const why = /draco/i.test(String(e)) ? 'it uses Draco compression, which isn’t supported here' : (e?.message || 'unknown error');
       await confirmDlg('Couldn’t import ' + g.name, `The file couldn’t be read: ${why}. Try exporting it as GLB.`, 'OK');
-    }
+    } finally { guard.end(); }
   }
 }
 
@@ -4825,7 +4862,8 @@ const vr = createVR({
       raycaster.set(o, dir);
       const x = raycaster.intersectObjects(targets, true).find((y) => y.object.isMesh);
       if (!x || x.distance > 500) return null;
-      const n = x.face ? x.face.normal.clone().transformDirection(x.object.matrixWorld) : d.clone().negate();
+      const im = new THREE.Matrix4(); if (x.instanceId !== undefined) x.object.getMatrixAt(x.instanceId, im);
+      const n = x.face ? x.face.normal.clone().transformDirection(im).transformDirection(x.object.matrixWorld) : d.clone().negate();
       return { point: x.point, dist: x.distance, normal: n.dot(dir) > 0 ? n.negate() : n };
     };
     const hit = cast(d);
@@ -5079,7 +5117,8 @@ function startUI() {
 (async function init() {
   loadMyBrushes();
   db = await openDB();
-  let restored = false;
+  let restored = false, stuck = '';
+  guard.start();
   const remembered = recall('user', null);
   if (remembered) user = { name: remembered };
   updateAcctButton();
@@ -5089,6 +5128,7 @@ function startUI() {
     const list = await projList();
     let id = await kvGet(lastKey());
     if (!list.some((p) => p.id === id)) id = list[0]?.id;
+    if (id && guard.level(id) > 1) { stuck = list.find((p) => p.id === id)?.name || 'Your last project'; id = null; }
     if (id) { restored = await loadSaved(id); if (restored) proj.id = id; }
   } catch { restored = false; }
   if (!restored) {
@@ -5102,4 +5142,5 @@ function startUI() {
   else if (restored) $('saveStatus').textContent = 'Restored your last project';
   frameLoop();
   startReady();
+  if (stuck) toast(`${stuck} was too heavy to open last time, so it wasn’t opened. It’s still in your projects.`);
 })();
