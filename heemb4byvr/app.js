@@ -4268,7 +4268,7 @@ const safeName = () => (proj.name || 'animation').replace(/[^\w\- ]+/g, '').trim
 
 /* =================================================================== import */
 
-async function importFiles(fileList) {
+async function importFiles(fileList, builtIn = false) {
   const files = [];
   for (const f of fileList) files.push({ name: f.name, data: await f.arrayBuffer() });
   const groups = groupFiles(files);
@@ -4281,7 +4281,7 @@ async function importFiles(fileList) {
     toast(`Loading ${g.name}…`);
     try {
       const m = await addModelFromFiles(g);
-      shelfAdd('model', g.name, g.files.map((f) => ({ name: f.name, blob: new Blob([f.data]) })));
+      if (!builtIn) shelfAdd('model', g.name, g.files.map((f) => ({ name: f.name, blob: new Blob([f.data]) })));
       if (vr.active) {
         if (m.rig) { // characters come in at a person's height, facing you
           const size = new THREE.Box3().setFromObject(m.root).getSize(new THREE.Vector3());
@@ -4578,6 +4578,18 @@ vrPick.addEventListener('change', async () => {
   await importAny(fs);
   if (!vr.active) toast('Added, and kept in My files. Press VR to go back in.');
 });
+/** The people that come with the app (Microsoft Rocketbox, MIT license: characters/LICENSE-Rocketbox.txt). All can be posed, hopped into and talk. */
+const CAST = ['Boy 1', 'Boy 6', 'Girl 1', 'Girl 2', 'Girl 3', 'Girl 5', 'Girl 6', 'Girl 7', 'Detective Woman', 'Detective Man', 'Cop', 'Stepdad', 'Mom', 'Clerk'];
+let casting = false;
+async function addCast(name) {
+  if (casting) return; casting = true;
+  toast(`Bringing in ${name}…`);
+  try {
+    const r = await fetch(`characters/${name.replace(/ /g, '_')}.glb`); if (!r.ok) throw new Error(r.status);
+    await importFiles([new File([await r.blob()], `${name}.glb`)], true);
+  } catch { toast(`${name} couldn't be loaded. Check the internet and try again.`); } finally { casting = false; }
+}
+const castGrid = h('div', { class: 'cast' }, ...CAST.map((n) => h('button', { type: 'button', onclick: () => addCast(n) }, h('img', { src: `characters/${n.replace(/ /g, '_')}.jpg`, alt: '' }), h('span', {}, n))));
 async function renderFilesPane() {
   const mine = await shelfList('shelf'), made = await shelfList('vrexports');
   const mb = (n) => (n > 1e6 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -4590,6 +4602,9 @@ async function renderFilesPane() {
       renderFilesPane();
     } }, svg(ICON.trash)));
   filesPane.replaceChildren(
+    h('h3', {}, 'Characters'),
+    h('p', {}, 'Press one to put them in front of you. You can pose them, hop in, and they talk.'),
+    castGrid,
     h('h3', {}, 'Import'),
     h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn primary', onclick: () => vrPick.click() }, '+ Pick files from the headset')),
     h('p', {}, 'Models, photos, videos and sounds. The headset may step out of VR while you pick. If it does, press VR again after.'),

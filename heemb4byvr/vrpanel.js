@@ -11,7 +11,7 @@ export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
   let items = [], height = 0, dirty = true, roots = [], n = 0, pen = null;
   const watch = new MutationObserver(() => { dirty = true; });
   const scroll = new Map();
-  let key = '', jumpTo = null;
+  let key = '', jumpTo = null, turn = 0; // turn: a new number each time something changed, so no change is ever missed
 
   function show(k, els) {
     if (k === key && els.length === roots.length && els.every((e, i) => e === roots[i])) return;
@@ -107,9 +107,9 @@ export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
     if (tag === 'BUTTON') {
       const pic = e.querySelector('canvas,img,.pthumb'); // frames and projects: a small picture with its name
       if (pic) {
-        const wide = !!e.closest('.pgrid'), im = pic.tagName === 'DIV' ? null : pic;
+        const wide = !!e.closest('.pgrid'), cast = !!e.closest('.cast'), im = pic.tagName === 'DIV' ? null : pic;
         if (im?.tagName === 'IMG' && !im.complete) im.addEventListener('load', () => { dirty = true; }, { once: true });
-        inline({ kind: 'brush', el: e, img: im, iw: im?.naturalWidth, ih: im?.naturalHeight, t: text(e), on: pressedNow(e) || e.classList.contains('cur') }, wide ? 380 : 210, wide ? 250 : 160);
+        inline({ kind: 'brush', el: e, img: im, iw: im?.naturalWidth, ih: im?.naturalHeight, t: text(e), on: pressedNow(e) || e.classList.contains('cur') }, wide ? 380 : cast ? 224 : 210, wide ? 250 : cast ? 330 : 160);
         return;
       }
       if (e.classList.contains('sw')) { inline({ kind: 'swatch', el: e, color: e.style.background, on: pressedNow(e) }, 64, 64); return; }
@@ -217,7 +217,7 @@ export function createPanel({ g, font, rr, gel, addHit, hover, colorBox }) {
     for (const r of roots) if (r.tagName === 'INPUT') v += r.value;
     for (const r of roots) for (const f of r.querySelectorAll('input.cw-hex, input[type=text], input:not([type])')) v += f.value;
     for (const r of roots) for (const f of r.querySelectorAll('video')) v += Math.floor(f.currentTime * 15);
-    return `${key}|${dirty}|${scroll.get(key) || 0}|${v}`;
+    return `${key}|${dirty ? ++turn : turn}|${scroll.get(key) || 0}|${v}`;
   }
   const panel = { show, hide, draw, stamp, drag: null, touch() { dirty = true; }, /** Shows the part of the panel under this heading. */ jump(head) { jumpTo = head; dirty = true; }, scrollBy(d) { if (key) scroll.set(key, Math.max(0, (scroll.get(key) || 0) + d)); } };
   return panel;
