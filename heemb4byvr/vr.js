@@ -177,7 +177,8 @@ export function createVR(app) {
   /** Double-clicking a trigger lets that arm go, or sends it back to the pose. */
   function armClick(c) {
     const k = { left: 0, right: 1 }[c.userData.handed], now = performance.now(); if (k === undefined || !be.lock) return;
-    const twice = now - (be.click?.[k] || -1e9) < 450; (be.click ||= [])[k] = twice ? -1e9 : now;
+    const at = renderer.info.render.frame, last = be.click?.[k];
+    const twice = !!last && (now - last.now < 450 || at - last.at <= 8); (be.click ||= [])[k] = twice ? null : { now, at }; // counted in pictures too: when a heavy scene runs slowly, two quick clicks come in far apart
     if (!twice) return;
     (be.free ||= [false, false])[k] = !be.free[k]; buzz(c, 0.8, 90);
     vr.toast(`${k ? 'Right' : 'Left'} arm ${be.free[k] ? 'is free. Double-click again to put it back' : 'is back in the pose'}`);
