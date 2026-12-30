@@ -371,6 +371,29 @@ function prepModelObject(obj) {
   });
 }
 
+/* "Sharp up close" for big places: a switch, remembered on this device */
+const sharpNear = () => { try { return localStorage.getItem('heemb4byvr.sharp') !== 'off'; } catch { return true; } };
+const keepSharp = (on) => { try { localStorage.setItem('heemb4byvr.sharp', on ? 'on' : 'off'); } catch { /* only for now, then */ } };
+let turning = false;
+/** Turns it on or off and brings the big places in again that way, right where they were. */
+async function setSharp(on) {
+  if (turning || switching) return;
+  turning = true; keepSharp(on); if (activeTab === 'Scene') renderScenePane();
+  const big = models.filter((m) => m.kind === 'file' && !m.rig && m.files && (m.cost?.place || m.cost?.lighter || (m.cost?.was.meshes >= 150)));
+  switching = big.length > 0; guard.begin(proj.id); // nothing gets saved halfway
+  try {
+    for (const m of big) {
+      const i = models.indexOf(m), picked = selectedModel === m;
+      const was = { id: m.id, name: m.name, visible: m.visible, animate: m.animate, clip: m.clip, transform: m.placed ? { ...m.home, s: m.root.scale.toArray() } : getTransform(m.root), inner: getTransform(m.inner), paint: m.paint, mouth: m.mouth };
+      removeModel(m);
+      let n = null; try { n = await addModelFromFiles({ name: m.name, files: m.files }, was); } catch (e) { console.error(e); }
+      if (!n) { m.inner && scene.add(m.root); models.splice(i, 0, m); toast(`${m.name} couldn’t be changed`); continue; }
+      models.splice(models.indexOf(n), 1); models.splice(i, 0, n); if (picked) selectModel(n);
+    }
+  } finally { switching = turning = false; guard.end(); }
+  goTo(proj.current, false); saveSoon(); if (activeTab === 'Scene') renderScenePane();
+  toast(`Sharp up close is ${on ? 'on' : 'off'}`);
+}
 let loadLevel = 0; // above 0: the last time this project was opened, the app went down
 async function addModelFromFiles(entry, saved) {
   near.watchPictures();
@@ -379,7 +402,7 @@ async function addModelFromFiles(entry, saved) {
   const bones = findBones(object), parts = partsOf({ inner: object }); // the parts keep their order, whatever gets joined below
   const used = models.reduce((a, x) => ({ tex: a.tex + (x.cost?.tex || 0), tris: a.tris + (x.cost?.tris || 0) }), { tex: 0, tris: 0 });
   const heavy = entry.files.reduce((a, f) => a + (f.data?.byteLength || 0), 0) > 8e6;
-  const cost = await lighten(object, { used, level: loadLevel, still: !animations.length && !bones, tell: heavy ? (k) => toast(`Getting ${entry.name} ready… ${Math.round(k * 100)}%`) : undefined })
+  const cost = await lighten(object, { used, level: loadLevel, still: !bones, clips: animations, sharp: sharpNear(), tell: heavy ? (k) => toast(`Getting ${entry.name} ready… ${Math.round(k * 100)}%`) : undefined })
     .catch((e) => { console.error(e); return null; }).finally(near.stopWatching); // couldn't be made lighter: it still comes in as it is
   const root = new THREE.Group();
   root.name = entry.name;
@@ -2931,6 +2954,11 @@ function renderScenePane() {
     h('div', { class: 'drop-hint', style: 'margin-top:10px;position:relative' }, h('b', {}, 'Import 3D'), h('br'), 'GLB, glTF, FBX, OBJ + MTL, STL, PLY, DAE, 3MF, 3DS, USDZ, AMF, VOX, LWO, WRL, PCD, XYZ, G-code, KMZ, VTK, MD2. Pick the model with its texture files, or drop them on the picture.', input),
     models.some((m) => m.kind === 'sample') ? null : h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { type: 'button', class: 'btn', onclick: () => { addSampleModel(); markAllThumbs(); renderScenePane(); saveSoon(); } }, 'Add sample town'))));
 
+  const sharpOn = sharpNear();
+  p.append(h('div', { class: 'sect' }, h('h3', {}, 'Big places'),
+    h('button', { type: 'button', class: 'btn' + (sharpOn ? ' primary' : ''), 'aria-pressed': String(sharpOn), ...(turning ? { disabled: true } : {}), onclick: () => setSharp(!sharpOn) }, turning ? 'Changing…' : `Sharp up close: ${sharpOn ? 'On' : 'Off'}`),
+    h('p', { class: 'note' }, 'On: walls and signs near you and the camera are full quality, and what’s far away is lighter. Off: everything has the same quality.')));
+
   const m = selectedModel;
   if (m) {
     const modeBtn = (mode, label) => {
@@ -5123,7 +5151,7 @@ function startUI() {
   loadMyBrushes();
   db = await openDB();
   let restored = false, stuck = '';
-  guard.start();
+  const crashed = !!guard.start() && sharpNear(); if (crashed) keepSharp(false); // the plain way is the safe way
   const remembered = recall('user', null);
   if (remembered) user = { name: remembered };
   updateAcctButton();
@@ -5147,5 +5175,6 @@ function startUI() {
   else if (restored) $('saveStatus').textContent = 'Restored your last project';
   frameLoop();
   startReady();
+  if (crashed) toast('The app went down while opening, so Sharp up close was turned off. You can turn it on again on the 3D scene page.');
   if (stuck) toast(`${stuck} was too heavy to open last time, so it wasn’t opened. It’s still in your projects.`);
 })();

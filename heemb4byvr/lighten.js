@@ -178,6 +178,62 @@ function plainGlass(object) {
 /* ---------- big places: a light version of everything, and the full one for what's near (near.js) */
 const kindOf = (g) => Object.keys(g.attributes).sort().map((k) => k + g.attributes[k].itemSize).join();
 const indexOf = (g) => { const n = corners(g), o = new Uint32Array(n); for (let i = 0; i < n; i++) o[i] = g.index ? g.index.getX(i) : i; return o; };
+/** Joins hundreds of still pieces that share a material: the headset draws them in far fewer goes. */
+function joinPieces(object) {
+  object.updateMatrixWorld(true);
+  const inv = object.matrixWorld.clone().invert(), box = new THREE.Box3(), pieces = [];
+  object.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || o.isBatchedMesh || o.children.length || Array.isArray(o.material) || !o.material || !o.visible) return;
+    const g = o.geometry; if (!g.attributes.position || Object.keys(g.morphAttributes).length || g.drawRange.start || g.drawRange.count !== Infinity) return;
+    for (let p = o.parent; p && p !== object; p = p.parent) if (!p.visible) return;
+    const m = inv.clone().multiply(o.matrixWorld);
+    if (!g.boundingBox) g.computeBoundingBox();
+    const b = g.boundingBox.clone().applyMatrix4(m); box.union(b);
+    pieces.push({ o, g, m, flip: m.determinant() < 0, at: b.getCenter(new THREE.Vector3()) });
+  });
+  if (pieces.length < 150) return;
+  const size = box.getSize(new THREE.Vector3()), cell = Math.max(size.x, size.y, size.z) / 4 || 1;
+  const drop = (list) => { for (const p of list) p.o.removeFromParent(); };
+  const add = (mesh, from) => { mesh.name = from.name; mesh.castShadow = from.castShadow; mesh.receiveShadow = from.receiveShadow; mesh.renderOrder = from.renderOrder; object.add(mesh); };
+  // the same shape many times over: one shape, many places
+  const same = new Map(), left = [];
+  for (const p of pieces) { if (p.flip) { left.push(p); continue; } const k = p.g.uuid + p.o.material.uuid; (same.get(k) || same.set(k, []).get(k)).push(p); }
+  for (const list of same.values()) {
+    if (list.length < 4 || corners(list[0].g) < 300) { left.push(...list); continue; }
+    const im = new THREE.InstancedMesh(list[0].g, list[0].o.material, list.length);
+    list.forEach((p, i) => im.setMatrixAt(i, p.m)); drop(list); add(im, list[0].o);
+  }
+  // different shapes, same material, same corner of the world: one shape
+  const groups = new Map();
+  for (const p of left) {
+    if (p.o.material.transparent) continue; // see-through things have to stay sortable
+    const c = p.at.clone().sub(box.min).divideScalar(cell).floor(), k = [p.o.material.uuid, kindOf(p.g), c.x, c.y, c.z, p.o.castShadow].join('|');
+    (groups.get(k) || groups.set(k, []).get(k)).push(p);
+  }
+  const gone = new Set();
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const verts = list.reduce((a, p) => a + p.g.attributes.position.count, 0), n = list.reduce((a, p) => a + corners(p.g), 0);
+    const g = new THREE.BufferGeometry(), idx = verts < 65535 ? new Uint16Array(n) : new Uint32Array(n), out = {};
+    for (const [k, a] of Object.entries(list[0].g.attributes)) out[k] = new THREE.BufferAttribute(new Float32Array(verts * a.itemSize), a.itemSize);
+    let v = 0, i = 0; const t = new THREE.Vector3(), nm = new THREE.Matrix3();
+    for (const p of list) {
+      nm.getNormalMatrix(p.m);
+      for (const [k, a] of Object.entries(p.g.attributes)) {
+        const s = plain(a), o = out[k].array, z = s.itemSize; o.set(s.array.subarray(0, s.count * z), v * z);
+        if (k === 'position' || k === 'normal' || k === 'tangent') for (let q = 0; q < s.count; q++) { const w = (v + q) * z; t.fromArray(o, w); if (k === 'position') t.applyMatrix4(p.m); else if (k === 'normal') t.applyMatrix3(nm).normalize(); else t.transformDirection(p.m); t.toArray(o, w); }
+      }
+      const c = corners(p.g), get = (q) => (p.g.index ? p.g.index.getX(q) : q) + v;
+      for (let q = 0; q < c; q += 3) { idx[i++] = get(q); idx[i++] = get(p.flip ? q + 2 : q + 1); idx[i++] = get(p.flip ? q + 1 : q + 2); }
+      v += p.g.attributes.position.count; gone.add(p.g);
+    }
+    for (const k in out) g.setAttribute(k, out[k]);
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    drop(list); add(new THREE.Mesh(g, list[0].o.material), list[0].o);
+  }
+  object.traverse((o) => gone.delete(o.geometry)); for (const g of gone) g.dispose();
+}
+
 /** The boxes that hold these triangles. Something wide is cut in blocks, so "near" means near to a wall and not to the whole city. */
 function boxesOf(pos, idx, block) {
   const cells = new Map(), v = new THREE.Vector3();
@@ -208,15 +264,17 @@ function lowIndex(g, idx, S, ratio, error, locked) {
   const [out] = S.simplify(w, attrs.position.array, 3, Math.max(36, Math.floor(idx.length / 3 * ratio) * 3), error, locked ? ['LockBorder'] : []);
   return out.length && out.length < idx.length * 0.9 ? out : null;
 }
+const setScale = (o) => { const x = new THREE.Matrix4(); let s = 0; for (let i = 0; i < Math.min(o.count, 20); i++) { o.getMatrixAt(i, x); s = Math.max(s, x.getMaxScaleOnAxis()); } return s || 1; };
 async function bigPlace(object, info, max, pictures, tell) {
   object.updateMatrixWorld(true);
   const back = object.matrixWorld.clone().invert(), box = new THREE.Box3(), pieces = [], S = await simplifier();
   object.traverse((o) => {
     if (!o.isMesh || !o.geometry.attributes.position || !corners(o.geometry)) return;
     const g = o.geometry, m = back.clone().multiply(o.matrixWorld); if (!g.boundingBox) g.computeBoundingBox();
+    const set = o.isInstancedMesh && !o.instanceColor && !o.morphTexture && !Object.values(g.attributes).some((a) => a.isInstancedBufferAttribute);
     const b = g.boundingBox.clone().applyMatrix4(m); if (o.isInstancedMesh) { o.computeBoundingBox(); b.copy(o.boundingBox).applyMatrix4(m); } box.union(b);
     let vis = true; for (let p = o; p && p !== object; p = p.parent) vis &&= p.visible;
-    pieces.push({ o, g, m, b, simple: vis && !o.isInstancedMesh && !o.isBatchedMesh && !o.isSkinnedMesh && !o.children.length && !Array.isArray(o.material) && !Object.keys(g.morphAttributes).length && !g.drawRange.start && g.drawRange.count === Infinity });
+    pieces.push({ o, g, m, b, set, simple: vis && (set || !o.isInstancedMesh) && !o.isBatchedMesh && !o.isSkinnedMesh && !o.children.length && !Array.isArray(o.material) && !Object.keys(g.morphAttributes).length && !g.drawRange.start && g.drawRange.count === Infinity });
   });
   const size = box.getSize(new THREE.Vector3()), wide = Math.max(size.x, size.y, size.z) || 1, cell = wide / 7, block = wide / 40;
   const ratio = Math.min(0.5, Math.max(0.02, max.tris * 0.45 / info.tris)), few = info.tris <= max.tris;
@@ -225,7 +283,7 @@ async function bigPlace(object, info, max, pictures, tell) {
   for (const p of pieces) {
     if (!p.simple || made.has(p.g)) continue;
     const idx = indexOf(p.g), s = p.g.boundingBox.getSize(new THREE.Vector3()), scale = p.m.getMaxScaleOnAxis(), own = Math.max(s.x, s.y, s.z), chunks = [];
-    if (own * scale > cell * 1.5 && idx.length > 30000) { // one shape across half the city: cut in blocks that share their corners
+    if (!p.set && own * scale > cell * 1.5 && idx.length > 30000) { // one shape across half the city: cut in blocks that share their corners
       const by = new Map(), P = p.g.attributes.position, c = cell / scale, o = p.g.boundingBox.min;
       for (let i = 0; i < idx.length; i += 3) { const k = [P.getX(idx[i]) - o.x, P.getY(idx[i]) - o.y, P.getZ(idx[i]) - o.z].map((x) => Math.floor(x / c)).join(); (by.get(k) || by.set(k, []).get(k)).push(idx[i], idx[i + 1], idx[i + 2]); }
       for (const l of by.values()) chunks.push({ full: Uint32Array.from(l), cut: true });
@@ -240,8 +298,9 @@ async function bigPlace(object, info, max, pictures, tell) {
   }
   // 2. where each picture is used
   for (const p of pieces) {
-    const x = made.get(p.g), near = x ? x.chunks.flatMap((c) => c.boxes) : [[...p.g.boundingBox.min, ...p.g.boundingBox.max]], dense = (x ? x.dense : density(p.g, indexOf(p.g))) / (p.m.getMaxScaleOnAxis() || 1);
-    const boxes = p.o.isInstancedMesh ? [[...p.b.min, ...p.b.max]] : near.map((b) => moved(b, p.m)); p.dense = dense;
+    const x = made.get(p.g), near = x ? x.chunks.flatMap((c) => c.boxes) : [[...p.g.boundingBox.min, ...p.g.boundingBox.max]], dense = (x ? x.dense : density(p.g, indexOf(p.g))) / (p.m.getMaxScaleOnAxis() * (p.set ? setScale(p.o) : 1) || 1);
+    if (p.set) p.spots = Array.from({ length: p.o.count }, (_, i) => { const x = new THREE.Matrix4(); p.o.getMatrixAt(i, x); return x.premultiply(p.m); });
+    const whole = [...p.g.boundingBox.min, ...p.g.boundingBox.max], boxes = p.set ? p.spots.map((s) => moved(whole, s)) : p.o.isInstancedMesh ? [[...p.b.min, ...p.b.max]] : near.map((b) => moved(b, p.m)); p.dense = dense;
     for (const mt of matsOf(p.o)) for (const k of MAPS) { const t = mt?.[k], e = t && pictures.get(t.source); if (e && !e.slots.some((s) => s.mat === mt && s.key === k)) e.slots.push({ mat: mt, key: k, soft: t }); if (e && !(e.lastPiece === p && e.lastMap === t)) { e.lastPiece = p; e.lastMap = t; const r = Math.max(Math.abs(t.repeat.x), Math.abs(t.repeat.y)) || 1; const d = Math.max(1e-6, dense * r); const same = e.areas.find((a) => Math.abs(a.dense / d - 1) < 0.15); if (same) for (const b of boxes) same.boxes.push(...b); else e.areas.push({ dense: d, boxes: boxes.flat() }); } }
   }
   for (const e of pictures.values()) { delete e.lastPiece; delete e.lastMap; }
@@ -260,6 +319,12 @@ async function bigPlace(object, info, max, pictures, tell) {
   for (const p of pieces) {
     if (!p.simple) continue;
     const { chunks } = made.get(p.g);
+    if (p.set) { // already many of the same: one set per block, so the ones near you can be complete
+      const by = new Map(), whole = [...p.g.boundingBox.min, ...p.g.boundingBox.max];
+      for (const s of p.spots) { const b = moved(whole, s), k = [0, 1, 2].map((q) => Math.floor(((b[q] + b[q + 3]) / 2 - box.min.getComponent(q)) / cell)).join(); (by.get(k) || by.set(k, []).get(k)).push([s, b]); }
+      for (const l of by.values()) { const g = share(p.g, chunks[0].boxes), im = new THREE.InstancedMesh(g, p.o.material, l.length); l.forEach(([s], i) => im.setMatrixAt(i, s)); add(g, p.o, chunks[0], l.map(([, b]) => b), l.length); like(im, p.o); }
+      p.o.removeFromParent(); continue;
+    }
     if (chunks.length > 1) { // cut in blocks
       for (const c of chunks) { const g = share(p.g, c.boxes), mesh = new THREE.Mesh(g, p.o.material); add(g, p.o, c, c.boxes.map((b) => moved(b, p.m)), 1); like(mesh, p.o); mesh.matrix.copy(p.m); mesh.matrixAutoUpdate = false; }
       p.o.removeFromParent(); continue;
@@ -300,7 +365,7 @@ async function bigPlace(object, info, max, pictures, tell) {
  * Fits a freshly loaded model into the room that's left. used: what the models already here take.
  * still: nothing in it moves by itself, so pieces may be joined. Returns what it takes, and what it took before.
  */
-export async function lighten(object, { used = { tex: 0, tris: 0 }, level = 0, still = false, tell = () => {} } = {}) {
+export async function lighten(object, { used = { tex: 0, tris: 0 }, level = 0, still = false, clips = [], sharp = true, tell = () => {} } = {}) {
   let before = look(object);
   // some kinds of files hand over their pictures a moment later
   for (let i = 0; i < 30 && [...before.tex.keys()].some((t) => !t.image || (t.image.tagName === 'IMG' && !t.image.complete)); i++) await new Promise((r) => setTimeout(r, 100));
@@ -310,20 +375,28 @@ export async function lighten(object, { used = { tex: 0, tris: 0 }, level = 0, s
   if (SMALL_DEVICE) plainGlass(object);
   let tex, shapes = [];
   const bytes = [...before.geo.keys()].reduce((a, g) => a + Object.values(g.attributes).reduce((b, x) => b + x.count * x.itemSize * 4, 0) + corners(g) * 5, 0);
-  const place = still && (texBefore > 32 * MB || before.tris > max.tris / 4 || before.meshes >= 150);
+  // a place that only moves as a whole (it gets its real size from an animation, say) stands still on the inside
+  let base = object;
+  if (still && clips.length) {
+    const names = new Set(clips.flatMap((c) => c.tracks.map((t) => THREE.PropertyBinding.parseTrackName(t.name).nodeName))), one = names.size === 1 && THREE.PropertyBinding.findNode(object, [...names][0]);
+    let inside = 0, all = 0; object.traverse((o) => { if (o.isMesh) all++; }); if (one) one.traverse((o) => { if (o.isMesh && o !== one) inside++; });
+    if (one && inside === all) base = one; else still = false;
+  }
+  const place = sharp && still && (texBefore > 32 * MB || before.tris > max.tris / 4 || before.meshes >= 150);
   if (place) {
     // a big place: light everywhere, complete where someone is
-    const p = { object, pics: [], shapes }, pictures = new Map();
+    const p = { object: base, whole: object, pics: [], shapes }, pictures = new Map();
     setRoom(max.tex * 0.75, max.tris);
     tex = await lightPictures(before.tex, Math.max(max.tex * 0.4 - used.tex, max.tex / 12), max, p, pictures, tell);
     if (bytes > max.shape) { await fewerTriangles(object, before, before.tris * max.shape / bytes, tell); before = look(object); }
-    p.shapes = await bigPlace(object, before, max, pictures, tell);
+    p.shapes = await bigPlace(base, before, max, pictures, tell);
     p.pics = [...pictures.values()].filter((e) => e.areas.length && e.full > e.low); addPlace(p);
   } else {
     // even a full scene leaves a new model some room
     tex = await smallerPictures(before.tex, Math.max(max.tex - used.tex, max.tex / 6), max.side, tell);
     const tris = Math.max(max.tris - used.tris, max.tris / 6);
     if (before.tris > tris) await fewerTriangles(object, before, tris * 0.9, tell);
+    if (still && !clips.length && before.meshes >= 150) joinPieces(object);
   }
   tell(1);
   const now = look(object);

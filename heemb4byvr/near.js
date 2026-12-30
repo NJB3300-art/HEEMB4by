@@ -17,7 +17,7 @@ export const packed = (img) => passing?.get(img?.src) || null;
 export const stopWatching = () => { passing = null; };
 
 export function addPlace(p) { places.add(p); return p; }
-export function dropPlace(object) { for (const p of places) if (p.object === object) { places.delete(p); p.gone = true; p.pics.forEach(soften); } }
+export function dropPlace(object) { for (const p of places) if (p.whole === object) { places.delete(p); p.gone = true; p.pics.forEach(soften); } }
 
 /** Distance from a point to the closest of some boxes (6 numbers each), all in the model's own space. */
 function nearest(boxes, v) {
