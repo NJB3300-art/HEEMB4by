@@ -1165,6 +1165,8 @@ export function createVR(app) {
     // shadows and sky are slow on headsets, so they're only redone when something changes
     if (proj.current !== lastFrame || frameNo++ < 4) { lastFrame = proj.current; if (frameNo < 5 || app.sceneMoves()) shadowsDue = Math.max(1, shadowsDue); }
     bakeSky(time);
+    // what's close to you or to the filming camera is sharp, wherever you go
+    if (app.lookNear(headP, rig.scale.x)) shadowsDue = Math.max(1, shadowsDue);
     renderer.shadowMap.needsUpdate = shadowsDue > 0; if (shadowsDue) shadowsDue--;
     // the real sky objects rest while the painted one shows
     const parts = app.skyParts(), vis = parts.map((c) => c.visible), bg = scene.background;

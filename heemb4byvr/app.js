@@ -14,6 +14,7 @@ import { mouthTrack, mouthAt, openMic, wav } from './voice.js';
 import { createChanger } from './voicechange.js';
 import { findFace } from './face.js';
 import { lighten, guard, SMALL_DEVICE } from './lighten.js';
+import * as near from './near.js';
 import { findBones, facing, readPose as readBones, writePose, mixPose, refreshSkin } from './poser.js';
 import { ACCEPT, MODEL_FORMATS, ext, groupFiles, parseModel, normalize, setRenderer } from '../importers.js';
 import { BRUSHES, BRUSH_BY_ID, CATEGORIES, DEFAULTS as BRUSH_DEFAULTS, EDITABLE, beginStroke, strokePoint, endStroke as finishEngine, preview, clearPreviews, registerBrush, unregisterBrush } from '../brushes.js';
@@ -372,13 +373,14 @@ function prepModelObject(obj) {
 
 let loadLevel = 0; // above 0: the last time this project was opened, the app went down
 async function addModelFromFiles(entry, saved) {
+  near.watchPictures();
   const { object, animations } = await parseModel(entry);
   prepModelObject(object);
   const bones = findBones(object), parts = partsOf({ inner: object }); // the parts keep their order, whatever gets joined below
   const used = models.reduce((a, x) => ({ tex: a.tex + (x.cost?.tex || 0), tris: a.tris + (x.cost?.tris || 0) }), { tex: 0, tris: 0 });
   const heavy = entry.files.reduce((a, f) => a + (f.data?.byteLength || 0), 0) > 8e6;
   const cost = await lighten(object, { used, level: loadLevel, still: !animations.length && !bones, tell: heavy ? (k) => toast(`Getting ${entry.name} ready… ${Math.round(k * 100)}%`) : undefined })
-    .catch((e) => { console.error(e); return null; }); // couldn't be made lighter: it still comes in as it is
+    .catch((e) => { console.error(e); return null; }).finally(near.stopWatching); // couldn't be made lighter: it still comes in as it is
   const root = new THREE.Group();
   root.name = entry.name;
   const inner = new THREE.Group();
@@ -442,7 +444,7 @@ function setClip(m, i) {
 
 function removeModel(m) {
   if (selectedModel === m) selectModel(null);
-  scene.remove(m.root);
+  scene.remove(m.root); near.dropPlace(m.inner?.children[0]);
   m.root.traverse((o) => {
     if (o.geometry) o.geometry.dispose();
     const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
@@ -2467,6 +2469,7 @@ function frameLoop() {
   if (!playing && !stroke && !fly.dragging && !gizmo.dragging) backgroundThumb();
   syncSheets();
   adaptQuality();
+  if (near.look(renderer, [near.eyeOf({ p: camera.position, fov: camera.fov }, renderer.domElement.height)])) renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);
   renderDisplay();
   updateCamChanged();
@@ -3725,7 +3728,7 @@ function withExportRenderer(fn) {
 
 function exportFrame() {
   const c = makeCanvas();
-  withExportRenderer(async () => { await prepMediaFor(proj.current); renderExportFrame(c.getContext('2d'), proj.current); }).then(() => {
+  withExportRenderer(async () => { await prepMediaFor(proj.current); await near.ready(renderer, near.eyeOf(proj.frames[proj.current].cam, proj.H)); renderExportFrame(c.getContext('2d'), proj.current); }).then(() => {
     const url = c.toDataURL('image/png');
     c.toBlob((blob) => {
       if (vr.active) keepExport(blob, `${safeName()} frame ${proj.current + 1}.png`);
@@ -3763,6 +3766,7 @@ async function exportVideo(loops) {
     if (sideExport && n * proj.W * proj.H * 4 < 320e6) {
       for (let i = 0; i < n; i++) {
         await prepMediaFor(i);
+        await near.ready(renderer, near.eyeOf(proj.frames[i].cam, proj.H)); // the video never shows a soft wall
         renderExportFrame(ctx, i);
         ready.push(await createImageBitmap(c));
         const prog = document.getElementById('expProg');
@@ -3774,7 +3778,7 @@ async function exportVideo(loops) {
     const wait = 1000 / proj.fps, begun = performance.now();
     for (let k = 0; k < total; k++) {
       const t0 = ready.length ? begun + k * wait : performance.now();
-      if (!ready.length) await prepMediaFor(k % proj.frames.length);
+      if (!ready.length) { await prepMediaFor(k % proj.frames.length); await near.ready(renderer, near.eyeOf(proj.frames[k % proj.frames.length].cam, proj.H)); }
       if (soundDest && k % proj.frames.length === 0) { stopSounds(); startSounds(0, soundDest); }
       if (ready.length) ctx.drawImage(ready[k % n], 0, 0);
       else renderExportFrame(ctx, k % proj.frames.length);
@@ -5003,6 +5007,7 @@ const vr = createVR({
   /** seen: the filming camera has them in the picture. null: nobody was recorded. */
   faceSeen: () => faceView()?.seen ?? null,
   filmFace: () => { const f = faceView(); if (!f) return; if (playing) stopPlay(); const i = proj.frames.findIndex((x) => x.poses[f.m.id]); goTo(Math.max(0, i), false); vrFilm(new THREE.Vector3(...f.cam.p), new THREE.Quaternion(...f.cam.q)); },
+  lookNear: (p, k) => { const c = playing && curFrame()?.cam; return near.look(renderer, [{ p, focal: 1450, min: 0.35 * k }, near.eyeOf(c || { p: camera.position, fov: camera.fov }, proj.H)]); },
   playerPicture, cutHere, useTake, deleteTake,
   takes: () => proj.takes.filter((t) => models.some((m) => m.id === t.m)).map((t) => ({ t, n: t.n, on: takeOn(t), who: models.find((m) => m.id === t.m).name.replace(/\.[a-z0-9]+$/i, ''), secs: t.len / proj.fps, frame: takeAt(t) + 1, voice: !!t.voice })),
   loop: () => $('loop').checked, toggleLoop: () => $('loop').click(),

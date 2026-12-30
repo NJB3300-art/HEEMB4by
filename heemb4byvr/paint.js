@@ -10,6 +10,7 @@ const tg = tiny.getContext('2d', { willReadFrequently: true });
 
 /** The average color of a texture (in linear light), leaving out empty parts. null: can't be read. */
 function average(tex) {
+  tex = tex?.userData?.soft || tex; // (near.js) the light version of a picture that is sharp right now
   const im = tex?.image;
   try {
     let px;
